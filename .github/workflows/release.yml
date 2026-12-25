@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Build (${{ matrix.archive }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            archive: ragents-acp-linux-x86_64-musl
+          - target: aarch64-unknown-linux-musl
+            archive: ragents-acp-linux-aarch64-musl
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Setup Zig & cargo-zigbuild
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Install cargo-zigbuild
+        uses: taiki-e/install-action@cargo-zigbuild
+
+      - name: Build static musl release binary
+        run: |
+          cargo zigbuild --release --target "${{ matrix.target }}" --bin ragents-acp
+
+      - name: Package release archive
+        run: |
+          mkdir -p dist stage
+          cp "target/${{ matrix.target }}/release/ragents-acp" stage/ragents-acp
+          chmod 0755 stage/ragents-acp
+          tar -czf "dist/${{ matrix.archive }}.tar.gz" -C stage .
+          (cd dist && sha256sum "${{ matrix.archive }}.tar.gz" > "${{ matrix.archive }}.tar.gz.sha256")
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/*
+
+  build-darwin:
+    name: Build (ragents-acp-darwin-aarch64)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-darwin
+
+      - name: Build native macOS release binary
+        run: |
+          cargo build --release --target aarch64-apple-darwin --bin ragents-acp
+          strip target/aarch64-apple-darwin/release/ragents-acp
+
+      - name: Package release archive
+        run: |
+          mkdir -p dist stage
+          cp target/aarch64-apple-darwin/release/ragents-acp stage/ragents-acp
+          chmod 0755 stage/ragents-acp
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf dist/ragents-acp-darwin-aarch64.tar.gz -C stage .
+          (cd dist && shasum -a 256 ragents-acp-darwin-aarch64.tar.gz > ragents-acp-darwin-aarch64.tar.gz.sha256)
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ragents-acp-darwin-aarch64
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-darwin]
+    if: ${{ always() && needs.build-linux.result == 'success' }}
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect release assets
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -exec mv {} release-assets/ \;
+          ls -la release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

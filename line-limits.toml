@@ -1,0 +1,24 @@
+extensions = [".rs"]
+ignore_dirs = [".git", "target", "target-linux"]
+
+test_paths = [
+  "tests",
+]
+
+generated_paths = []
+
+[rust]
+warn = 600
+error = 900
+
+[rust_test]
+warn = 800
+error = 1200
+
+[frontend]
+warn = 400
+error = 600
+
+[frontend_test]
+warn = 600
+error = 1000

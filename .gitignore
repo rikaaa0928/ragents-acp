@@ -1,0 +1,9 @@
+/target
+/target-linux
+/.idea
+/.vscode
+/.DS_Store
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/AGENTS.md

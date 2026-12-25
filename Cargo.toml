@@ -1,0 +1,46 @@
+[package]
+name = "ragents-acp"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "ACP v1 (Agent Client Protocol) stdio and HTTP/WS gateway for ragents"
+
+[[bin]]
+name = "ragents-acp"
+path = "src/main.rs"
+
+[dependencies]
+agent-client-protocol = { version = "5.10.0", features = [
+    "stdio",
+    "unstable_session_fork",
+    "unstable_session_archive",
+    "unstable_session_status",
+    "unstable_token_usage",
+    "unstable_prompt_suggestions",
+] }
+agent-client-protocol-http = { version = "5.10.0", features = ["server"] }
+ragents-client = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+ragents-protocol = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+anyhow = "1.0"
+axum = "0.8"
+clap = { version = "4.5", features = ["derive", "env"] }
+futures = "0.3"
+openresponses-rust = "2026.7.26"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1.11", features = ["v4"] }
+
+[dev-dependencies]
+agent-client-protocol-http = { version = "5.10.0", features = ["server", "client"] }
+async-trait = "0.1"
+chrono = "0.4"
+ragents-apiserver = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+ragents-core = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+ragents-daemon = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+sha2 = "0.10"
+tempfile = "3.10"
