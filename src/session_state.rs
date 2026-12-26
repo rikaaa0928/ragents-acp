@@ -1,7 +1,7 @@
 use crate::auth::AuthManager;
 use crate::config::{
-    BridgeConfig, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, CFG_DENY_ON_ASK, CFG_MODEL,
-    CFG_QUEUE_MODE, CFG_REASONING_EFFORT, MODE_CODE,
+    BridgeConfig, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, ANNOTATION_ROOT_SESSION_ID,
+    CFG_DENY_ON_ASK, CFG_MODEL, CFG_QUEUE_MODE, CFG_REASONING_EFFORT, MODE_CODE,
 };
 use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::Error;
@@ -13,11 +13,19 @@ use ragents_protocol::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 
+static NEXT_TURN_SEQ: AtomicU64 = AtomicU64::new(1);
+
+pub fn next_turn_seq() -> u64 {
+    NEXT_TURN_SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveTurnState {
+    pub turn_seq: u64,
     pub activation_id: ActivationId,
     pub cancel_token: CancellationToken,
 }
@@ -131,7 +139,7 @@ impl ConnectionState {
     ) -> Result<Session, Error> {
         let mut cur_id = raw_sid.clone();
         let mut visited = HashSet::new();
-        for _ in 0..16 {
+        for _ in 0..128 {
             if !visited.insert(cur_id.as_str().to_string()) {
                 break;
             }
@@ -331,6 +339,34 @@ pub fn is_user_facing_session(session: &Session) -> bool {
     session.status.compaction.role == SessionRole::Working
         && session.status.compaction.continued_in_session_id.is_none()
         && session.status.phase != SessionPhase::Corrupted
+}
+
+pub fn stable_acp_session_id(session: &Session, by_id: &HashMap<&str, &Session>) -> String {
+    if let Some(root) = session.metadata.annotations.get(ANNOTATION_ROOT_SESSION_ID) {
+        let trimmed = root.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    let mut cur = session;
+    let mut visited = HashSet::new();
+    visited.insert(cur.metadata.id.as_str());
+    for _ in 0..128 {
+        let Some(ref prev_id) = cur.status.compaction.compacted_from_session_id else {
+            break;
+        };
+        if !visited.insert(prev_id.as_str()) {
+            break;
+        }
+        let Some(prev) = by_id.get(prev_id.as_str()).copied() else {
+            break;
+        };
+        if prev.status.compaction.role != SessionRole::Working {
+            break;
+        }
+        cur = prev;
+    }
+    cur.metadata.id.clone()
 }
 
 pub fn map_client_error(err: ClientError) -> Error {

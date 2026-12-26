@@ -1,13 +1,17 @@
 use agent_client_protocol::v1::schema as v1;
 use openresponses_rust::{MessageContent, Usage};
+use ragents_acp::config::ANNOTATION_ROOT_SESSION_ID;
+use ragents_acp::session_state::stable_acp_session_id;
 use ragents_acp::translate::{
     build_permission_options, extract_tool_diff_contents, prompt_blocks_to_message_contents,
     system_prompt_to_string, tool_kind_for_name, usage_to_acp,
 };
 use ragents_protocol::{
-    ActivationId, CapabilityRequest, PermissionDecision, PermissionRequest, PermissionRequestId,
-    SessionId,
+    ActivationId, CapabilityRequest, ObjectMeta, PermissionDecision, PermissionRequest,
+    PermissionRequestId, ResourceVersion, SchedulingMode, Session, SessionId, SessionMutSpec,
+    SessionRole, SessionSpec, SessionStatus,
 };
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 #[test]
@@ -125,4 +129,43 @@ fn test_usage_invariant_and_tool_kind_classification() {
     assert_eq!(tool_kind_for_name("file_editor:read"), v1::ToolKind::Read);
     assert_eq!(tool_kind_for_name("file_editor:edit"), v1::ToolKind::Edit);
     assert_eq!(tool_kind_for_name("browser:fetch"), v1::ToolKind::Fetch);
+}
+
+#[test]
+fn test_stable_acp_session_id_prefers_root_annotation_and_falls_back_to_chain() {
+    let make_sess = |id: &str, from: Option<&str>, next: Option<&str>, root_ann: Option<&str>| {
+        let mut meta = ObjectMeta::new(id, ResourceVersion::new(1));
+        if let Some(r) = root_ann {
+            meta.annotations
+                .insert(ANNOTATION_ROOT_SESSION_ID.to_string(), r.to_string());
+        }
+        let mut status = SessionStatus::initial(None, 0);
+        status.compaction.role = SessionRole::Working;
+        status.compaction.compacted_from_session_id = from.map(SessionId::new);
+        status.compaction.continued_in_session_id = next.map(SessionId::new);
+        Session {
+            metadata: meta,
+            spec: SessionSpec {
+                scheduling: SchedulingMode::Floating {
+                    node_selector: BTreeMap::new(),
+                },
+                sources: vec![],
+                producer: None,
+            },
+            mut_spec: SessionMutSpec::default(),
+            status,
+        }
+    };
+
+    // 1. CLI-created chain without annotation walks compacted_from_session_id backwards
+    let cli_0 = make_sess("cli_0", None, Some("cli_1"), None);
+    let cli_1 = make_sess("cli_1", Some("cli_0"), Some("cli_2"), None);
+    let cli_2 = make_sess("cli_2", Some("cli_1"), None, None);
+    let by_id = HashMap::from([("cli_0", &cli_0), ("cli_1", &cli_1), ("cli_2", &cli_2)]);
+    assert_eq!(stable_acp_session_id(&cli_2, &by_id), "cli_0");
+
+    // 2. ACP-created session prefers explicit acp.root_session_id directly
+    let acp_2 = make_sess("acp_2", Some("acp_1"), None, Some("acp_root_0"));
+    let empty_map = HashMap::new();
+    assert_eq!(stable_acp_session_id(&acp_2, &empty_map), "acp_root_0");
 }

@@ -39,6 +39,22 @@ impl ModelBackend for ScriptedBackend {
             .model
             .clone()
             .unwrap_or_else(|| "gpt-4.1".to_string());
+        let role = request
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get("ragents.role"))
+            .map(|s| s.as_str())
+            .unwrap_or("working");
+        if role == "compaction_worker" {
+            return Ok(make_openresponses_resource(
+                &format!("resp_compact_{idx}"),
+                &model,
+                vec![Item::assistant_message(
+                    "## Goal\nCompacted ACP session summary.",
+                )],
+                None,
+            ));
+        }
         let usage = Some(Usage {
             input_tokens: 40,
             output_tokens: 15,
@@ -132,6 +148,55 @@ impl ModelBackend for ScriptedBackend {
             ));
         }
 
+        if last_user_text.contains("trigger compaction") {
+            let has_compact_write = match &request.input {
+                Some(openresponses_rust::Input::Items(items)) => items.iter().any(|it| {
+                    matches!(it, Item::FunctionCallOutput { call_id, .. } if call_id == "call_compact_write")
+                }),
+                _ => false,
+            };
+            let input_json = serde_json::to_string(&request.input).unwrap_or_default();
+            if input_json.contains("Compacted ACP session summary.") {
+                return Ok(make_openresponses_resource(
+                    &format!("resp_{idx}"),
+                    &model,
+                    vec![Item::assistant_message(
+                        "Continued cleanly after compaction.",
+                    )],
+                    usage,
+                ));
+            }
+            if !has_compact_write {
+                let padding = "compaction-payload-".repeat(120);
+                return Ok(make_openresponses_resource(
+                    &format!("resp_{idx}"),
+                    &model,
+                    vec![Item::FunctionCall {
+                        id: None,
+                        call_id: "call_compact_write".to_string(),
+                        name: "write".to_string(),
+                        arguments: serde_json::json!({
+                            "path": self.workspace_file.to_string_lossy(),
+                            "content": padding,
+                        })
+                        .to_string(),
+                        status: None,
+                    }],
+                    Some(Usage {
+                        input_tokens: 600,
+                        output_tokens: 150,
+                        total_tokens: 750,
+                        input_tokens_details: openresponses_rust::InputTokensDetails {
+                            cached_tokens: 0,
+                        },
+                        output_tokens_details: openresponses_rust::OutputTokensDetails {
+                            reasoning_tokens: 0,
+                        },
+                    }),
+                ));
+            }
+        }
+
         if last_user_text.contains("trigger external read") {
             let has_read_out = match &request.input {
                 Some(openresponses_rust::Input::Items(items)) => items.iter().any(|it| {
@@ -180,22 +245,29 @@ const PINNED_FILE_EDITOR_WASM_URL: &str =
     "https://github.com/rikaaa0928/ragents/releases/download/ext%2Fall-r3/file_editor-0.1.0.wasm";
 const PINNED_FILE_EDITOR_WASM_SHA256: &str =
     "d1aa21944dfc78091d1b85e022d6dceb70f80398c46d0bb82afd8234fd85bc64";
+const PINNED_COMPACTION_WASM_URL: &str =
+    "https://github.com/rikaaa0928/ragents/releases/download/ext%2Fall-r3/compaction-0.1.1.wasm";
+const PINNED_COMPACTION_WASM_SHA256: &str =
+    "76ebacd9d554ec530224f4fcb197054ca06464c33982ef88ad33b2ce0ca38fbe";
 
-fn resolve_file_editor_wasm_source() -> (String, String) {
-    if let Ok(env_path) = std::env::var("RAGENTS_FILE_EDITOR_WASM") {
+fn resolve_wasm_source(
+    env_var: &str,
+    local_rel: &str,
+    fallback_url: &str,
+    fallback_sha: &str,
+) -> (String, String) {
+    if let Ok(env_path) = std::env::var(env_var) {
         let p = PathBuf::from(&env_path);
         assert!(
             p.exists(),
-            "RAGENTS_FILE_EDITOR_WASM points to nonexistent file: {}",
+            "{env_var} points to nonexistent file: {}",
             p.display()
         );
         return (format!("file://{}", p.display()), sha256_file(&p));
     }
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let local_repo = manifest_dir.join(
-        "../ragents/extensions/file_editor/target/wasm32-wasip2/release/ragent_file_editor_extension.wasm",
-    );
+    let local_repo = manifest_dir.join(local_rel);
     if local_repo.exists() {
         return (
             format!("file://{}", local_repo.display()),
@@ -203,16 +275,28 @@ fn resolve_file_editor_wasm_source() -> (String, String) {
         );
     }
 
-    (
-        PINNED_FILE_EDITOR_WASM_URL.to_string(),
-        PINNED_FILE_EDITOR_WASM_SHA256.to_string(),
-    )
+    (fallback_url.to_string(), fallback_sha.to_string())
 }
 
 pub async fn start_test_stack(
     auth_token: Option<&str>,
     workspace_file: PathBuf,
     outside_file: PathBuf,
+) -> (
+    String,
+    RagentsClient,
+    CancellationToken,
+    CancellationToken,
+    tempfile::TempDir,
+) {
+    start_test_stack_ex(auth_token, workspace_file, outside_file, false).await
+}
+
+pub async fn start_test_stack_ex(
+    auth_token: Option<&str>,
+    workspace_file: PathBuf,
+    outside_file: PathBuf,
+    enable_compaction: bool,
 ) -> (
     String,
     RagentsClient,
@@ -236,7 +320,12 @@ pub async fn start_test_stack(
 
     let client = RagentsClient::new(&server_url).with_auth_token(auth_token.map(str::to_string));
 
-    let (wasm_url, wasm_sha256) = resolve_file_editor_wasm_source();
+    let (wasm_url, wasm_sha256) = resolve_wasm_source(
+        "RAGENTS_FILE_EDITOR_WASM",
+        "../ragents/extensions/file_editor/target/wasm32-wasip2/release/ragent_file_editor_extension.wasm",
+        PINNED_FILE_EDITOR_WASM_URL,
+        PINNED_FILE_EDITOR_WASM_SHA256,
+    );
     client
         .install_cluster_extension(&InstallClusterExtensionRequest {
             id: CanonicalExtensionId::parse("file_editor").unwrap(),
@@ -253,6 +342,35 @@ pub async fn start_test_stack(
         })
         .await
         .unwrap();
+
+    if enable_compaction {
+        let (comp_url, comp_sha) = resolve_wasm_source(
+            "RAGENTS_COMPACTION_WASM",
+            "../ragents/extensions/compaction/target/wasm32-wasip2/release/ragent_compaction_extension.wasm",
+            PINNED_COMPACTION_WASM_URL,
+            PINNED_COMPACTION_WASM_SHA256,
+        );
+        client
+            .install_cluster_extension(&InstallClusterExtensionRequest {
+                id: CanonicalExtensionId::parse("compaction").unwrap(),
+                version_req: None,
+                wasm_url: Some(comp_url),
+                mirrors: vec![],
+                sha256: Some(comp_sha),
+                version: Some(SemVer::parse("0.1.1").unwrap()),
+                wit_version: Some("^1.0.0".to_string()),
+                enabled: Some(true),
+                config: Some(serde_json::json!({
+                    "enabled": true,
+                    "trigger_tokens": 400,
+                    "keep_recent_tokens": 20
+                })),
+                allowed_dirs: Some(vec![]),
+                filter_env: Some(vec![]),
+            })
+            .await
+            .unwrap();
+    }
 
     let mut model_map = BTreeMap::new();
     for m in ["gpt-4.1", "gpt-4.1-mini"] {

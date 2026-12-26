@@ -1,9 +1,13 @@
 use crate::commands::available_commands;
-use crate::config::{SchedulingStrategy, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, ANNOTATION_TITLE};
+use crate::config::{
+    SchedulingStrategy, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, ANNOTATION_ROOT_SESSION_ID,
+    ANNOTATION_TITLE,
+};
 use crate::event_pump::replay_session_history;
 use crate::session_control::apply_config_option;
 use crate::session_state::{
-    is_user_facing_session, map_client_error, session_cwd, ConnectionState, SessionSlot,
+    is_user_facing_session, map_client_error, session_cwd, stable_acp_session_id, ConnectionState,
+    SessionSlot,
 };
 use crate::translate::system_prompt_to_string;
 use agent_client_protocol::v1::schema as v1;
@@ -15,7 +19,7 @@ use ragents_protocol::{
     SchedulingMode, Session, SessionId, SessionMutSpec, SessionMutSpecPatch, SessionPhase,
     SessionSource, SessionSourceKind, SessionSpec,
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -142,6 +146,7 @@ pub async fn handle_new_session(
     let scheduling = resolve_scheduling(state, &client, &req.cwd).await?;
     let models = client.list_models().await.map_err(map_client_error)?;
 
+    let root_sid = SessionId::generate();
     let mut annotations = BTreeMap::new();
     annotations.insert(
         ANNOTATION_CWD.to_string(),
@@ -150,6 +155,10 @@ pub async fn handle_new_session(
     annotations.insert(
         ANNOTATION_QUEUE_MODE.to_string(),
         state.config.default_queue_mode.as_str().to_string(),
+    );
+    annotations.insert(
+        ANNOTATION_ROOT_SESSION_ID.to_string(),
+        root_sid.as_str().to_string(),
     );
 
     let mut labels = state.config.default_labels.clone();
@@ -166,7 +175,7 @@ pub async fn handle_new_session(
         .map(ModelRequestSpec::new);
 
     let create_req = CreateSessionRequest {
-        session_id: None,
+        session_id: Some(root_sid),
         metadata: CreateMetadata {
             labels,
             annotations,
@@ -414,16 +423,21 @@ pub async fn handle_list_sessions(
     };
 
     let client = state.auth.require_client()?;
-    let mut sessions = client.list_sessions().await.map_err(map_client_error)?;
-    sessions.retain(is_user_facing_session);
-    sessions.retain(|s| match archive_filter {
-        v1::SessionArchiveFilter::Exclude => s.status.phase != SessionPhase::Archived,
-        v1::SessionArchiveFilter::Only => s.status.phase == SessionPhase::Archived,
-        v1::SessionArchiveFilter::Include | _ => true,
-    });
-    if let Some(ref cwd) = req.cwd {
-        sessions.retain(|s| &session_cwd(s) == cwd);
-    }
+    let all_sessions = client.list_sessions().await.map_err(map_client_error)?;
+    let by_id: HashMap<&str, &Session> = all_sessions
+        .iter()
+        .map(|s| (s.metadata.id.as_str(), s))
+        .collect();
+    let mut sessions: Vec<&Session> = all_sessions
+        .iter()
+        .filter(|s| is_user_facing_session(s))
+        .filter(|s| match archive_filter {
+            v1::SessionArchiveFilter::Exclude => s.status.phase != SessionPhase::Archived,
+            v1::SessionArchiveFilter::Only => s.status.phase == SessionPhase::Archived,
+            v1::SessionArchiveFilter::Include | _ => true,
+        })
+        .filter(|s| req.cwd.as_ref().is_none_or(|cwd| &session_cwd(s) == cwd))
+        .collect();
     sessions.sort_by_key(|s| std::cmp::Reverse(s.metadata.updated_at));
 
     let offset: usize = match req.cursor.as_deref() {
@@ -439,9 +453,10 @@ pub async fn handle_list_sessions(
         .skip(offset)
         .take(PAGE_SIZE)
         .map(|s| {
-            let cwd = session_cwd(&s);
-            let mut info = v1::SessionInfo::new(s.metadata.id.clone(), cwd)
-                .additional_directories(s.mut_spec.extra_tmp_dirs)
+            let cwd = session_cwd(s);
+            let stable_id = stable_acp_session_id(s, &by_id);
+            let mut info = v1::SessionInfo::new(stable_id, cwd)
+                .additional_directories(s.mut_spec.extra_tmp_dirs.clone())
                 .updated_at(s.metadata.updated_at.to_rfc3339())
                 .archived(s.status.phase == SessionPhase::Archived);
             if let Some(title) = s.metadata.annotations.get(ANNOTATION_TITLE) {
@@ -477,6 +492,7 @@ pub async fn handle_fork_session(
         .await?;
     let scheduling = resolve_scheduling(state, &client, &req.cwd).await?;
 
+    let fork_sid = SessionId::generate();
     let mut annotations = BTreeMap::new();
     annotations.insert(
         ANNOTATION_CWD.to_string(),
@@ -485,6 +501,10 @@ pub async fn handle_fork_session(
     annotations.insert(
         ANNOTATION_QUEUE_MODE.to_string(),
         state.config.default_queue_mode.as_str().to_string(),
+    );
+    annotations.insert(
+        ANNOTATION_ROOT_SESSION_ID.to_string(),
+        fork_sid.as_str().to_string(),
     );
     if let Some(title) = source_sess.metadata.annotations.get(ANNOTATION_TITLE) {
         annotations.insert(ANNOTATION_TITLE.to_string(), format!("{title} (fork)"));
@@ -502,7 +522,7 @@ pub async fn handle_fork_session(
         vec![]
     };
     let create_req = CreateSessionRequest {
-        session_id: None,
+        session_id: Some(fork_sid),
         metadata: CreateMetadata {
             labels: source_sess.metadata.labels.clone(),
             annotations,

@@ -21,10 +21,10 @@
 | `initialize` | 缓存 `ClientCapabilities` 与 `client_info`；通告 `load_session`、`image`/`embedded_context`、`session.{list,additional_directories,system_prompt,fork,archive,status,options,title,resume,close}` 与 `auth` | 无 |
 | `authenticate` / `auth/status` / `logout` | 通过 `_meta.token` 校验 `GET /api/v1/cluster`，按连接独立保存 `Bearer` Token | `--require-auth` 且未认证时业务方法返回 `-32000 AuthRequired` |
 | `session/options` | 聚合 `GET /api/v1/models`（及可选 `GET /api/v1/sessions/{id}`）返回初始 `SessionModeState` 与 `SessionConfigOption` | **只读无副作用**，不建房不发 `session/update` |
-| `session/new` | `POST /api/v1/sessions`（`Pinned` 或 `Floating`，`additionalDirectories -> extra_tmp_dirs`，`systemPrompt(Append) -> mut_spec.system_prompt`，`annotations["acp.cwd"]`） | 拒绝相对路径、`Override` 模式及重复初始 `configId`（`-32602`） |
+| `session/new` | `POST /api/v1/sessions`（`Pinned` 或 `Floating`，`additionalDirectories -> extra_tmp_dirs`，`systemPrompt(Append) -> mut_spec.system_prompt`，`annotations["acp.cwd"]` 与 `annotations["acp.root_session_id"]`） | 拒绝相对路径、`Override` 模式及重复初始 `configId`（`-32602`） |
 | `session/load` | `GET /api/v1/sessions/{id}` + `GET /api/v1/sessions/{id}/context?mode=full` 按序重放历史为 `session/update`（`UserMessageChunk`/`AgentMessageChunk`/`AgentThoughtChunk`/`ToolCall`/`ToolCallUpdate`/`CompactionUpdate`） | 沿 `compaction.continued_in_session_id` 自动追踪到最新一代；不存在返回 `-32002` |
 | `session/resume` | 同 `session/load` 状态恢复与参数更新，**不重放历史** | 不存在返回 `-32002` |
-| `session/list` | `GET /api/v1/sessions` 过滤 `SessionRole::Working` 与未闭环压缩链头，按 `cwd` / `archived` 过滤与分页 | 非法 `archived` filter 返回 `-32602` |
+| `session/list` | `GET /api/v1/sessions` 过滤 `SessionRole::Working` 与未闭环压缩链头，返回稳定根 ID（`acp.root_session_id` / 回溯压缩链首），按 `cwd` / `archived` 过滤与分页 | 压缩切换底层 `continued_session_id` 后对客户端 `sessionId` 保持恒定；非法 `archived` filter 返回 `-32602` |
 | `session/fork` | 取源会话 `effective_context_item_count`，以 `SessionSourceKind::ForkedFrom`（`0..=count-1`）调用 `POST /api/v1/sessions` | 源会话空历史时 `sources=[]` |
 | `session/archive` / `session/unarchive` | 归档前先取消连接内活跃轮次；`PATCH /api/v1/sessions/{id}` (`desired_phase = archived / open`) | 不存在返回 `-32002` |
 | `session/close` | 取消活跃轮次并 `PATCH /api/v1/sessions/{id}` (`desired_phase = closed`)，清理连接会话槽位 | 不存在返回 `-32002` |

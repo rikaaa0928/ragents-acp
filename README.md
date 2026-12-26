@@ -27,7 +27,7 @@ IDE / HTTP / WebSocket Client
   - `session/options`（建房前只读查询初始模式与配置项，无副作用）
   - `session/new`（支持 `auto` / `pinned` / `floating` 调度、`additionalDirectories -> extra_tmp_dirs` 与 `systemPrompt(Append)`）
   - `session/load`（全量 `effective_items` 历史重放）与 `session/resume`（无重放恢复）
-  - `session/list`（`cwd`、`archived` 过滤与游标分页，自动沿压缩链追踪 `continued_in_session_id`）
+  - `session/list`（`cwd`、`archived` 过滤与游标分页，通过 `acp.root_session_id` 与压缩链回溯保持外部 `sessionId` 跨压缩恒定）
   - `session/fork`（映射 `SessionSourceKind::ForkedFrom`）
   - `session/archive` / `session/unarchive` / `session/close` / `session/status` / `session/set_title`
 - **单模式、动态配置与斜杠命令**：

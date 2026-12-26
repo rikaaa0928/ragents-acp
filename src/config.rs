@@ -13,6 +13,7 @@ pub const CFG_DENY_ON_ASK: &str = "deny_on_ask";
 pub const ANNOTATION_CWD: &str = "acp.cwd";
 pub const ANNOTATION_TITLE: &str = "acp.title";
 pub const ANNOTATION_QUEUE_MODE: &str = "acp.queue_mode";
+pub const ANNOTATION_ROOT_SESSION_ID: &str = "acp.root_session_id";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SchedulingStrategy {

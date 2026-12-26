@@ -5,7 +5,7 @@ use crate::session_control::{
     handle_archive_session, handle_close_session, handle_session_options, handle_session_status,
     handle_set_config_option, handle_set_mode, handle_set_session_title,
 };
-use crate::session_state::{map_client_error, ActiveTurnState, ConnectionState};
+use crate::session_state::{map_client_error, next_turn_seq, ActiveTurnState, ConnectionState};
 use crate::sessions::{
     emit_available_commands, handle_fork_session, handle_list_sessions, handle_load_session,
     handle_new_session, handle_resume_session,
@@ -243,7 +243,9 @@ async fn handle_prompt(
                     after_rv,
                 } => {
                     let cancel_token = CancellationToken::new();
+                    let turn_seq = next_turn_seq();
                     slot_arc.lock().await.active_turn = Some(ActiveTurnState {
+                        turn_seq,
                         activation_id: activation_id.clone(),
                         cancel_token: cancel_token.clone(),
                     });
@@ -264,7 +266,7 @@ async fn handle_prompt(
                     let mut g = slot_arc.lock().await;
                     if g.active_turn
                         .as_ref()
-                        .is_some_and(|t| t.activation_id == activation_id)
+                        .is_some_and(|t| t.turn_seq == turn_seq)
                     {
                         g.active_turn = None;
                     }
@@ -313,7 +315,9 @@ async fn handle_prompt(
     };
 
     let cancel_token = CancellationToken::new();
+    let turn_seq = next_turn_seq();
     slot_arc.lock().await.active_turn = Some(ActiveTurnState {
+        turn_seq,
         activation_id: activation_id.clone(),
         cancel_token: cancel_token.clone(),
     });
@@ -336,7 +340,7 @@ async fn handle_prompt(
     let mut g = slot_arc.lock().await;
     if g.active_turn
         .as_ref()
-        .is_some_and(|t| t.activation_id == activation_id)
+        .is_some_and(|t| t.turn_seq == turn_seq)
     {
         g.active_turn = None;
     }
