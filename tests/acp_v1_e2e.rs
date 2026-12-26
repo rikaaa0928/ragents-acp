@@ -8,7 +8,7 @@ use common::start_test_stack;
 use ragents_acp::{
     build_http_router, build_v1_agent, BridgeConfig, HttpGatewayConfig, SchedulingStrategy,
 };
-use ragents_protocol::{DefaultPermissionDecision, SessionId};
+use ragents_protocol::SessionId;
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -99,7 +99,10 @@ async fn test_acp_v1_full_lifecycle_streaming_tools_permissions_and_ext() {
                 .send_request(v1::SessionOptionsRequest::new(ws.path()))
                 .block_task()
                 .await?;
-            assert!(opts.modes.is_some());
+            let mode_state = opts.modes.unwrap();
+            assert_eq!(mode_state.current_mode_id.0.as_ref(), "code");
+            assert_eq!(mode_state.available_modes.len(), 1);
+            assert_eq!(mode_state.available_modes[0].id.0.as_ref(), "code");
             let cfg_opts = opts.config_options.unwrap();
             assert!(cfg_opts.iter().any(|o| o.id.0.as_ref() == "model"));
             assert!(cfg_opts
@@ -148,24 +151,26 @@ async fn test_acp_v1_full_lifecycle_streaming_tools_permissions_and_ext() {
                 .await?;
             assert_eq!(status_resp.status, v1::SessionStatus::Open);
 
-            // 5. Mode switching (`plan` denies write/cmd; `code` restores) & ConfigOption updates
-            cx.send_request(v1::SetSessionModeRequest::new(sid.clone(), "plan"))
+            // 5. Single mode enforcement (`plan` / unknown modes rejected; `code` accepted) & ConfigOption updates
+            let plan_err = cx
+                .send_request(v1::SetSessionModeRequest::new(sid.clone(), "plan"))
                 .block_task()
-                .await?;
-            let sess_in_plan = raw_client
+                .await
+                .unwrap_err();
+            assert_eq!(
+                plan_err.code,
+                agent_client_protocol::ErrorCode::INVALID_PARAMS
+            );
+            let sess_after_rejected = raw_client
                 .get_session(&SessionId::new(sid.0.as_ref()))
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(
-                sess_in_plan
-                    .mut_spec
-                    .permissions
-                    .file_write
-                    .as_ref()
-                    .and_then(|r| r.default),
-                Some(DefaultPermissionDecision::Deny)
-            );
+            assert!(sess_after_rejected
+                .mut_spec
+                .permissions
+                .file_write
+                .is_none());
             cx.send_request(v1::SetSessionModeRequest::new(sid.clone(), "code"))
                 .block_task()
                 .await?;
@@ -650,101 +655,6 @@ async fn test_acp_v1_websocket_gateway() {
         .unwrap();
 
     ws_cancel.cancel();
-    d_cancel.cancel();
-    s_cancel.cancel();
-}
-
-#[tokio::test]
-async fn test_acp_v1_plan_mode_persists_base_permissions_across_reconnect() {
-    let ws = tempfile::tempdir().unwrap();
-    let ext_dir = tempfile::tempdir().unwrap();
-    let (server_url, raw_client, d_cancel, s_cancel, _stack_tmp) = start_test_stack(
-        None,
-        ws.path().join("plan_reconnect.txt"),
-        ext_dir.path().join("ext.txt"),
-    )
-    .await;
-
-    let bridge_cfg = BridgeConfig {
-        server_url,
-        scheduling: SchedulingStrategy::Pinned,
-        node_id: Some("acp-node-1".to_string()),
-        ..BridgeConfig::default()
-    };
-
-    let created_sid: Arc<Mutex<Option<v1::SessionId>>> = Arc::new(Mutex::new(None));
-    let created_sid_tx = created_sid.clone();
-    let cfg1 = bridge_cfg.clone();
-    let ws_path1 = ws.path().to_path_buf();
-    let ws_path2 = ws_path1.clone();
-
-    // Connection 1 creates session and switches to `plan` mode, then disconnects.
-    Client
-        .v1()
-        .connect_with(build_v1_agent(cfg1), async move |cx| {
-            cx.send_request(v1::InitializeRequest::new(ProtocolVersion::V1))
-                .block_task()
-                .await?;
-            let new_resp = cx
-                .send_request(v1::NewSessionRequest::new(&ws_path1))
-                .block_task()
-                .await?;
-            cx.send_request(v1::SetSessionModeRequest::new(
-                new_resp.session_id.clone(),
-                "plan",
-            ))
-            .block_task()
-            .await?;
-            *created_sid_tx.lock().unwrap() = Some(new_resp.session_id);
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let sid = created_sid.lock().unwrap().clone().unwrap();
-    let mid = raw_client
-        .get_session(&SessionId::new(sid.0.as_ref()))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(mid
-        .metadata
-        .annotations
-        .contains_key("acp.base_permissions"));
-
-    // Connection 2 has a completely empty in-memory SessionSlot map; switches back to `code`.
-    Client
-        .v1()
-        .connect_with(build_v1_agent(bridge_cfg), async move |cx| {
-            cx.send_request(v1::InitializeRequest::new(ProtocolVersion::V1))
-                .block_task()
-                .await?;
-            let resumed = cx
-                .send_request(v1::ResumeSessionRequest::new(sid.clone(), &ws_path2))
-                .block_task()
-                .await?;
-            assert_eq!(resumed.modes.unwrap().current_mode_id.0.as_ref(), "plan");
-            cx.send_request(v1::SetSessionModeRequest::new(sid, "code"))
-                .block_task()
-                .await?;
-            Ok(())
-        })
-        .await
-        .unwrap();
-
-    let restored_sid = created_sid.lock().unwrap().as_ref().unwrap().0.to_string();
-    let restored = raw_client
-        .get_session(&SessionId::new(restored_sid))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(restored.mut_spec.permissions.file_write.is_none());
-    assert!(restored.mut_spec.permissions.command_work_dir.is_none());
-    assert!(!restored
-        .metadata
-        .annotations
-        .contains_key("acp.base_permissions"));
-
     d_cancel.cancel();
     s_cancel.cancel();
 }

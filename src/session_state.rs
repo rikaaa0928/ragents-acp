@@ -1,16 +1,15 @@
 use crate::auth::AuthManager;
 use crate::config::{
-    BridgeConfig, ANNOTATION_BASE_PERMISSIONS, ANNOTATION_CWD, ANNOTATION_MODE,
-    ANNOTATION_QUEUE_MODE, CFG_DENY_ON_ASK, CFG_MODEL, CFG_QUEUE_MODE, CFG_REASONING_EFFORT,
-    MODE_CODE, MODE_PLAN, MODE_UNATTENDED,
+    BridgeConfig, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, CFG_DENY_ON_ASK, CFG_MODEL,
+    CFG_QUEUE_MODE, CFG_REASONING_EFFORT, MODE_CODE,
 };
 use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::Error;
 use openresponses_rust::ReasoningEffort;
 use ragents_client::{ClientError, RagentsClient};
 use ragents_protocol::{
-    ActivationId, ClusterModelsResponse, PermissionPolicyLayer, QueueKind, SchedulingMode, Session,
-    SessionId, SessionPhase, SessionRole,
+    ActivationId, ClusterModelsResponse, QueueKind, SchedulingMode, Session, SessionId,
+    SessionPhase, SessionRole,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -28,9 +27,7 @@ pub struct SessionSlot {
     pub acp_session_id: String,
     pub ragents_session_id: SessionId,
     pub cwd: PathBuf,
-    pub mode: String,
     pub queue_mode: QueueKind,
-    pub base_permissions: PermissionPolicyLayer,
     pub last_rv: u64,
     pub active_turn: Option<ActiveTurnState>,
 }
@@ -181,12 +178,6 @@ impl ConnectionState {
         let sid = SessionId::new(acp_id);
         let session = self.resolve_tail_session(client, &sid).await?;
         let cwd = session_cwd(&session);
-        let mode = session
-            .metadata
-            .annotations
-            .get(ANNOTATION_MODE)
-            .cloned()
-            .unwrap_or_else(|| MODE_CODE.to_string());
         let queue_mode = session
             .metadata
             .annotations
@@ -197,39 +188,22 @@ impl ConnectionState {
                 _ => None,
             })
             .unwrap_or(self.config.default_queue_mode);
-        let base_permissions = session
-            .metadata
-            .annotations
-            .get(ANNOTATION_BASE_PERMISSIONS)
-            .and_then(|raw| serde_json::from_str::<PermissionPolicyLayer>(raw).ok())
-            .unwrap_or_else(|| session.mut_spec.permissions.clone());
         let slot_arc = self.register_slot(SessionSlot {
             acp_session_id: acp_id.to_string(),
             ragents_session_id: SessionId::new(&session.metadata.id),
             cwd,
-            mode,
             queue_mode,
-            base_permissions,
             last_rv: session.metadata.resource_version.value(),
             active_turn: None,
         });
         Ok((slot_arc, session))
     }
 
-    pub fn build_mode_state(&self, current_mode: &str) -> v1::SessionModeState {
+    pub fn build_mode_state(&self) -> v1::SessionModeState {
         v1::SessionModeState::new(
-            v1::SessionModeId::new(current_mode),
-            vec![
-                v1::SessionMode::new(MODE_CODE, "Code").description(
-                    "Interactive sandbox mode; external file/network operations ask via ACP.",
-                ),
-                v1::SessionMode::new(MODE_PLAN, "Plan").description(
-                    "Read-only planning mode; file writes and shell commands are denied.",
-                ),
-                v1::SessionMode::new(MODE_UNATTENDED, "Unattended").description(
-                    "Non-interactive sandbox mode; ungranted capabilities fail immediately without prompting.",
-                ),
-            ],
+            v1::SessionModeId::new(MODE_CODE),
+            vec![v1::SessionMode::new(MODE_CODE, "Code")
+                .description("Standard ragents sandbox execution mode.")],
         )
     }
 

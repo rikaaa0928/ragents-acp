@@ -1,7 +1,6 @@
 use crate::config::{
-    ANNOTATION_BASE_PERMISSIONS, ANNOTATION_MODE, ANNOTATION_QUEUE_MODE, ANNOTATION_TITLE,
-    CFG_DENY_ON_ASK, CFG_MODEL, CFG_QUEUE_MODE, CFG_REASONING_EFFORT, MODE_CODE, MODE_PLAN,
-    MODE_UNATTENDED,
+    ANNOTATION_QUEUE_MODE, ANNOTATION_TITLE, CFG_DENY_ON_ASK, CFG_MODEL, CFG_QUEUE_MODE,
+    CFG_REASONING_EFFORT, MODE_CODE,
 };
 use crate::session_state::{map_client_error, session_cwd, ConnectionState, SessionSlot};
 use crate::sessions::validate_abs_paths;
@@ -10,9 +9,9 @@ use agent_client_protocol::{Client, Error};
 use openresponses_rust::{ReasoningConfig, ReasoningEffort};
 use ragents_client::RagentsClient;
 use ragents_protocol::{
-    ActivationMutSpecPatch, DefaultPermissionDecision, DesiredActivationPhase, DesiredSessionPhase,
-    MetadataPatch, ModelRequestSpec, PatchActivationRequest, PatchSessionRequest, QueueKind,
-    RuleSet, Session, SessionId, SessionMutSpecPatch,
+    ActivationMutSpecPatch, DesiredActivationPhase, DesiredSessionPhase, MetadataPatch,
+    ModelRequestSpec, PatchActivationRequest, PatchSessionRequest, QueueKind, Session, SessionId,
+    SessionMutSpecPatch,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -32,12 +31,6 @@ pub async fn handle_session_options(
         if session.spec.scheduling.is_pinned() && stored_cwd != req.cwd {
             return Err(Error::invalid_params().data("cwd does not match pinned session"));
         }
-        let mode = session
-            .metadata
-            .annotations
-            .get(ANNOTATION_MODE)
-            .cloned()
-            .unwrap_or_else(|| MODE_CODE.to_string());
         let queue_mode = session
             .metadata
             .annotations
@@ -49,11 +42,11 @@ pub async fn handle_session_options(
             })
             .unwrap_or(state.config.default_queue_mode);
         Ok(v1::SessionOptionsResponse::new()
-            .modes(state.build_mode_state(&mode))
+            .modes(state.build_mode_state())
             .config_options(state.build_config_options(&models, Some(&session), queue_mode)))
     } else {
         Ok(v1::SessionOptionsResponse::new()
-            .modes(state.build_mode_state(MODE_CODE))
+            .modes(state.build_mode_state())
             .config_options(state.build_config_options(
                 &models,
                 None,
@@ -202,85 +195,18 @@ pub async fn handle_set_mode(
     cx: &agent_client_protocol::v1::ConnectionTo<Client>,
 ) -> Result<v1::SetSessionModeResponse, Error> {
     let mode_str = req.mode_id.0.as_ref();
-    if !matches!(mode_str, MODE_CODE | MODE_PLAN | MODE_UNATTENDED) {
-        return Err(Error::invalid_params().data(format!("unknown mode '{mode_str}'")));
+    if mode_str != MODE_CODE {
+        return Err(Error::invalid_params().data(format!(
+            "unsupported mode '{mode_str}'; only '{MODE_CODE}' mode is supported"
+        )));
     }
     let client = state.auth.require_client()?;
-    let (slot_arc, session) = state
+    let _ = state
         .resolve_session_handle(&client, &req.session_id)
         .await?;
-
-    let (base_perms, qm) = {
-        let mut g = slot_arc.lock().await;
-        if g.mode != MODE_PLAN {
-            g.base_permissions = session.mut_spec.permissions.clone();
-        }
-        (g.base_permissions.clone(), g.queue_mode)
-    };
-
-    let mut anns = session.metadata.annotations.clone();
-    let next_perms = match mode_str {
-        MODE_PLAN => {
-            let serialized = serde_json::to_string(&base_perms)
-                .map_err(|e| Error::internal_error().data(e.to_string()))?;
-            anns.insert(ANNOTATION_BASE_PERMISSIONS.to_string(), serialized);
-            let mut p = base_perms;
-            p.deny_on_ask = Some(false);
-            p.file_write = Some(RuleSet {
-                deny: None,
-                allow: None,
-                default: Some(DefaultPermissionDecision::Deny),
-            });
-            p.command_work_dir = Some(RuleSet {
-                deny: None,
-                allow: None,
-                default: Some(DefaultPermissionDecision::Deny),
-            });
-            p
-        }
-        MODE_UNATTENDED => {
-            anns.remove(ANNOTATION_BASE_PERMISSIONS);
-            let mut p = base_perms;
-            p.deny_on_ask = Some(true);
-            p
-        }
-        _ => {
-            anns.remove(ANNOTATION_BASE_PERMISSIONS);
-            let mut p = base_perms;
-            p.deny_on_ask = Some(false);
-            p
-        }
-    };
-
-    anns.insert(ANNOTATION_MODE.to_string(), mode_str.to_string());
-    let updated = client
-        .patch_session(
-            &SessionId::new(&session.metadata.id),
-            PatchSessionRequest {
-                metadata: Some(MetadataPatch {
-                    labels: None,
-                    annotations: Some(anns),
-                }),
-                mut_spec: Some(SessionMutSpecPatch {
-                    permissions: Some(next_perms),
-                    ..Default::default()
-                }),
-            },
-        )
-        .await
-        .map_err(map_client_error)?;
-
-    slot_arc.lock().await.mode = mode_str.to_string();
-    let _ = cx.send_notification(v1::SessionNotification::new(
-        req.session_id.clone(),
-        v1::SessionUpdate::CurrentModeUpdate(v1::CurrentModeUpdate::new(req.mode_id)),
-    ));
-    let models = client.list_models().await.map_err(map_client_error)?;
     let _ = cx.send_notification(v1::SessionNotification::new(
         req.session_id,
-        v1::SessionUpdate::ConfigOptionUpdate(v1::ConfigOptionUpdate::new(
-            state.build_config_options(&models, Some(&updated), qm),
-        )),
+        v1::SessionUpdate::CurrentModeUpdate(v1::CurrentModeUpdate::new(req.mode_id)),
     ));
     Ok(v1::SetSessionModeResponse::new())
 }
@@ -430,28 +356,11 @@ pub async fn apply_config_option(
             };
             let mut perms = session.mut_spec.permissions.clone();
             perms.deny_on_ask = Some(*b);
-            let mut meta_patch = None;
-            {
-                let mut g = slot_arc.lock().await;
-                g.base_permissions.deny_on_ask = Some(*b);
-                if g.mode == MODE_PLAN {
-                    if let Ok(serialized) = serde_json::to_string(&g.base_permissions) {
-                        let mut anns = session.metadata.annotations.clone();
-                        anns.insert(ANNOTATION_BASE_PERMISSIONS.to_string(), serialized);
-                        meta_patch = Some(MetadataPatch {
-                            labels: None,
-                            annotations: Some(anns),
-                        });
-                    }
-                } else {
-                    g.base_permissions = perms.clone();
-                }
-            }
             *session = client
                 .patch_session(
                     &SessionId::new(&session.metadata.id),
                     PatchSessionRequest {
-                        metadata: meta_patch,
+                        metadata: None,
                         mut_spec: Some(SessionMutSpecPatch {
                             permissions: Some(perms),
                             ..Default::default()

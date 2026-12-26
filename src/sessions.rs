@@ -1,8 +1,5 @@
 use crate::commands::available_commands;
-use crate::config::{
-    SchedulingStrategy, ANNOTATION_CWD, ANNOTATION_MODE, ANNOTATION_QUEUE_MODE, ANNOTATION_TITLE,
-    MODE_CODE,
-};
+use crate::config::{SchedulingStrategy, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, ANNOTATION_TITLE};
 use crate::event_pump::replay_session_history;
 use crate::session_control::apply_config_option;
 use crate::session_state::{
@@ -150,7 +147,6 @@ pub async fn handle_new_session(
         ANNOTATION_CWD.to_string(),
         req.cwd.to_string_lossy().into_owned(),
     );
-    annotations.insert(ANNOTATION_MODE.to_string(), MODE_CODE.to_string());
     annotations.insert(
         ANNOTATION_QUEUE_MODE.to_string(),
         state.config.default_queue_mode.as_str().to_string(),
@@ -203,9 +199,7 @@ pub async fn handle_new_session(
         acp_session_id: acp_sid.clone(),
         ragents_session_id: SessionId::new(&session.metadata.id),
         cwd: req.cwd,
-        mode: MODE_CODE.to_string(),
         queue_mode: state.config.default_queue_mode,
-        base_permissions: session.mut_spec.permissions.clone(),
         last_rv: session.metadata.resource_version.value(),
         active_turn: None,
     });
@@ -222,13 +216,10 @@ pub async fn handle_new_session(
         .await;
     }
 
-    let (mode, queue_mode) = {
-        let g = slot_arc.lock().await;
-        (g.mode.clone(), g.queue_mode)
-    };
+    let queue_mode = slot_arc.lock().await.queue_mode;
     let models = client.list_models().await.map_err(map_client_error)?;
     Ok(v1::NewSessionResponse::new(acp_sid)
-        .modes(state.build_mode_state(&mode))
+        .modes(state.build_mode_state())
         .config_options(state.build_config_options(&models, Some(&session), queue_mode)))
 }
 
@@ -365,14 +356,14 @@ pub async fn handle_load_session(
         cx,
     )
     .await?;
-    let (mode, queue_mode) = {
+    let queue_mode = {
         let mut g = slot_arc.lock().await;
         g.last_rv = rv;
-        (g.mode.clone(), g.queue_mode)
+        g.queue_mode
     };
     let models = client.list_models().await.map_err(map_client_error)?;
     Ok(v1::LoadSessionResponse::new()
-        .modes(state.build_mode_state(&mode))
+        .modes(state.build_mode_state())
         .config_options(state.build_config_options(&models, Some(&session), queue_mode)))
 }
 
@@ -394,13 +385,10 @@ pub async fn handle_resume_session(
         },
     )
     .await?;
-    let (mode, queue_mode) = {
-        let g = slot_arc.lock().await;
-        (g.mode.clone(), g.queue_mode)
-    };
+    let queue_mode = slot_arc.lock().await.queue_mode;
     let models = client.list_models().await.map_err(map_client_error)?;
     Ok(v1::ResumeSessionResponse::new()
-        .modes(state.build_mode_state(&mode))
+        .modes(state.build_mode_state())
         .config_options(state.build_config_options(&models, Some(&session), queue_mode)))
 }
 
@@ -494,7 +482,6 @@ pub async fn handle_fork_session(
         ANNOTATION_CWD.to_string(),
         req.cwd.to_string_lossy().into_owned(),
     );
-    annotations.insert(ANNOTATION_MODE.to_string(), MODE_CODE.to_string());
     annotations.insert(
         ANNOTATION_QUEUE_MODE.to_string(),
         state.config.default_queue_mode.as_str().to_string(),
@@ -548,9 +535,7 @@ pub async fn handle_fork_session(
         acp_session_id: new_acp_id.clone(),
         ragents_session_id: SessionId::new(&session.metadata.id),
         cwd: req.cwd,
-        mode: MODE_CODE.to_string(),
         queue_mode: state.config.default_queue_mode,
-        base_permissions: session.mut_spec.permissions.clone(),
         last_rv: session.metadata.resource_version.value(),
         active_turn: None,
     });
@@ -567,12 +552,9 @@ pub async fn handle_fork_session(
         .await;
     }
 
-    let (mode, queue_mode) = {
-        let g = slot_arc.lock().await;
-        (g.mode.clone(), g.queue_mode)
-    };
+    let queue_mode = slot_arc.lock().await.queue_mode;
     let models = client.list_models().await.map_err(map_client_error)?;
     Ok(v1::ForkSessionResponse::new(new_acp_id)
-        .modes(state.build_mode_state(&mode))
+        .modes(state.build_mode_state())
         .config_options(state.build_config_options(&models, Some(&session), queue_mode)))
 }

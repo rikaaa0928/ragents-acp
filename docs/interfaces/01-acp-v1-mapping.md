@@ -30,7 +30,7 @@
 | `session/close` | 取消活跃轮次并 `PATCH /api/v1/sessions/{id}` (`desired_phase = closed`)，清理连接会话槽位 | 不存在返回 `-32002` |
 | `session/status` | 连接已挂接或远端 `active_activation_id.is_some()` 返回 `open`，否则返回 `saved` | 不存在返回 `-32002` |
 | `session/set_title` | 校验去空截断（<=120 字符），`PATCH` `metadata.annotations["acp.title"]` 并推 `SessionInfoUpdate` | 空标题返回 `-32602` |
-| `session/set_mode` | 切换 `code` / `plan` / `unattended`，同步 `mut_spec.permissions`（`plan` 禁用 `file_write` 与 `command_work_dir` 且保留切出前基础权限快照） | 推 `CurrentModeUpdate` + `ConfigOptionUpdate` |
+| `session/set_mode` | 仅支持单模式 `code`（校验会话存在并确认当前模式）；不支持 `plan` 等模式切换 | 非 `code` 模式返回 `-32602` |
 | `session/set_config_option` | 热更新 `model`、`reasoning_effort`、`queue_mode`（`pending`/`realtime`）、`deny_on_ask`（布尔） | 推 `ConfigOptionUpdate` |
 | `session/prompt` | 先拦截内置 `/` 斜杠命令；否则入队 `pending`/`realtime`，`cx.spawn` 后台泵送 `GET /api/v1/watch` SSE 事件直至终态 | `Compaction` 发生时无缝切换追踪至 `continued_session_id` |
 | `session/cancel` | 立即触发本地 `cancel_token` 收口挂起 `session/request_permission`，并调用 `cancel_activation` | 原 `session/prompt` 以 `StopReason::Cancelled` 返回 |

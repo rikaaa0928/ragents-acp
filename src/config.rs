@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 pub const MODE_CODE: &str = "code";
-pub const MODE_PLAN: &str = "plan";
-pub const MODE_UNATTENDED: &str = "unattended";
 
 pub const CFG_MODEL: &str = "model";
 pub const CFG_REASONING_EFFORT: &str = "reasoning_effort";
@@ -14,9 +12,7 @@ pub const CFG_DENY_ON_ASK: &str = "deny_on_ask";
 
 pub const ANNOTATION_CWD: &str = "acp.cwd";
 pub const ANNOTATION_TITLE: &str = "acp.title";
-pub const ANNOTATION_MODE: &str = "acp.mode";
 pub const ANNOTATION_QUEUE_MODE: &str = "acp.queue_mode";
-pub const ANNOTATION_BASE_PERMISSIONS: &str = "acp.base_permissions";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SchedulingStrategy {

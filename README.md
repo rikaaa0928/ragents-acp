@@ -30,11 +30,8 @@ IDE / HTTP / WebSocket Client
   - `session/list`（`cwd`、`archived` 过滤与游标分页，自动沿压缩链追踪 `continued_in_session_id`）
   - `session/fork`（映射 `SessionSourceKind::ForkedFrom`）
   - `session/archive` / `session/unarchive` / `session/close` / `session/status` / `session/set_title`
-- **多模式、动态配置与斜杠命令**：
-  - **Modes（`session/set_mode`）**：
-    - `code`：标准沙箱交互审批模式；
-    - `plan`：只读规划模式，禁用 `file_write` 与 `command_work_dir`，并将原权限快照持久化到 `metadata.annotations["acp.base_permissions"]`，跨断线重连/`session/resume` 切回仍可完整恢复；
-    - `unattended`：设置 `deny_on_ask = true`，自动拒绝未授权操作。
+- **单模式、动态配置与斜杠命令**：
+  - **Modes（`session/set_mode`）**：仅支持单一执行模式 `code`（标准沙箱执行模式，不支持 `plan` 等模式切换）。
   - **Config Options（`session/set_config_option`）**：动态读取 `/api/v1/models` 的 `model` 下拉选择、`reasoning_effort`（`low`/`medium`/`high`/`xhigh`）、`queue_mode`（`pending`/`realtime`）与 `deny_on_ask` 开关。
   - **Slash Commands（`available_commands_update`）**：`/help`、`/resume`、`/steer <msg>`、`/queues`、`/processes`、`/stop-process <id>`、`/nodes`、`/cluster`、`/model <id>`。
 - **富流式输出、内联 Diff 与权限/取消联动**：
