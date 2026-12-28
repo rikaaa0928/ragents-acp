@@ -140,30 +140,23 @@ ragents-acp serve \
 
 ---
 
-## 5. Docker 一体化套件镜像使用教程（`linux/amd64` & `linux/arm64`）
+## 5. Docker 一体化套件镜像使用教程（GHCR 多架构 `linux/amd64` & `linux/arm64`）
 
-每个 `v*.*.*` Release 除提供静态二进制外，还会构建并上传基于 **`debian:trixie-slim`** 的多架构 Docker 镜像归档：
+每个 `v*.*.*` Release 除提供静态二进制外，还会自动构建并推送基于 **`debian:trixie-slim`** 的多架构容器镜像至 **GitHub Container Registry (GHCR)**：
 
-- `ragents-acp-suite-image-linux-amd64.tar.gz`（x86_64）
-- `ragents-acp-suite-image-linux-arm64.tar.gz`（ARM64）
+- `ghcr.io/rikaaa0928/ragents-acp-suite:latest`
+- `ghcr.io/rikaaa0928/ragents-acp-suite:v0.2.1`（指定版本号）
 
-镜像内打包了最新静态 `musl` 版 **`ragents`**、**`ragents-core-worker`**、**`ragents-chat`**、**`ragents-acp`**，预装 `bubblewrap`、`git`、`ripgrep`、`fd`、`jq`、`sqlite3`、`python3`、`uv`/`uvx`，并**内置完整离线 WASM 扩展仓库**（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions` 及 `chatroom:*`），无网环境也能秒级拉起。
+单一镜像标签原生支持 **`linux/amd64`（x86_64）** 与 **`linux/arm64`（ARM64）**，`docker pull` / `docker run` 会自动匹配宿主机架构。镜像内打包了最新静态 `musl` 版 **`ragents`**、**`ragents-core-worker`**、**`ragents-chat`**、**`ragents-acp`**，预装 `bubblewrap`、`git`、`ripgrep`、`fd`、`jq`、`sqlite3`、`python3`、`uv`/`uvx`，并**内置完整离线 WASM 扩展仓库**（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions` 及 `chatroom:*`），无网环境也能秒级拉起。
 
-### 5.1 从 GitHub Release 下载并导入镜像
+### 5.1 直接从 GHCR 拉取镜像
 
 ```bash
-VERSION=v0.2.0
-ARCH=amd64   # ARM64 主机改为 arm64
-
-curl -fsSLO "https://github.com/rikaaa0928/ragents-acp/releases/download/${VERSION}/ragents-acp-suite-image-linux-${ARCH}.tar.gz"
-curl -fsSLO "https://github.com/rikaaa0928/ragents-acp/releases/download/${VERSION}/ragents-acp-suite-image-linux-${ARCH}.tar.gz.sha256"
-sha256sum -c "ragents-acp-suite-image-linux-${ARCH}.tar.gz.sha256"
-
-docker load -i "ragents-acp-suite-image-linux-${ARCH}.tar.gz"
-# 同时可用 podman load -i ...
+docker pull ghcr.io/rikaaa0928/ragents-acp-suite:latest
+# 或指定版本：
+# docker pull ghcr.io/rikaaa0928/ragents-acp-suite:v0.2.1
+# Podman 同理：podman pull ghcr.io/rikaaa0928/ragents-acp-suite:latest
 ```
-
-导入后镜像带 `ragents-acp-suite:${VERSION}` 与 `ragents-acp-suite:latest` 两个标签。
 
 ### 5.2 环境变量一键启动全套组件（最简用法）
 
@@ -183,7 +176,7 @@ docker run -d --name ragents-acp-suite \
   -e RAGENTS_ACP_GATEWAY_TOKEN="acp-gateway-token" \
   -v "$PWD:/workspace" \
   -v ragents_suite_data:/var/lib/ragents \
-  ragents-acp-suite:latest
+  ghcr.io/rikaaa0928/ragents-acp-suite:latest
 ```
 
 - 验证就绪：
@@ -271,7 +264,7 @@ docker run -d --name ragents-acp-suite \
   -v "$PWD:/workspace" \
   -v ragents_data:/var/lib/ragents \
   -e OPENAI_API_KEY="sk-xxx" \
-  ragents-acp-suite:latest
+  ghcr.io/rikaaa0928/ragents-acp-suite:latest
 ```
 
 ### 5.5 常见运行子命令
@@ -289,7 +282,7 @@ docker run -d --name ragents-acp-suite \
           "-e", "RAGENTS_BASE_URL=https://api.openai.com/v1",
           "-e", "RAGENTS_API_KEY=sk-xxx",
           "-e", "RAGENTS_MODEL=gpt-4.1",
-          "ragents-acp-suite:latest",
+          "ghcr.io/rikaaa0928/ragents-acp-suite:latest",
           "stdio"
         ]
       }
@@ -301,7 +294,7 @@ docker run -d --name ragents-acp-suite \
   docker run -d -p 8787:8787 \
     -e RAGENTS_SERVER_URL="http://external-apiserver:8080" \
     -e RAGENTS_AUTH_TOKEN="cluster-token" \
-    ragents-acp-suite:latest acp-only --mode floating
+    ghcr.io/rikaaa0928/ragents-acp-suite:latest acp-only --mode floating
   ```
 - **单组件调试/拆分部署**：支持直接传 `apiserver`、`daemon`、`chat` 或 `ragents ...` 子命令复用同一镜像。
 

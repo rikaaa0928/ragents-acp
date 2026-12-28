@@ -50,6 +50,11 @@ FROM acp-${ACP_STAGE} AS selected-assets
 # ---------------------------------------------------------------------------
 FROM docker.io/library/debian:trixie-slim
 
+LABEL org.opencontainers.image.title="ragents-acp-suite" \
+      org.opencontainers.image.description="All-in-one Debian container for ragents (apiserver, daemon, worker, chat) and ragents-acp v1 gateway" \
+      org.opencontainers.image.source="https://github.com/rikaaa0928/ragents-acp" \
+      org.opencontainers.image.licenses="MIT"
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bubblewrap ca-certificates curl wget git jq ripgrep fd-find procps \
     lsof sqlite3 openssh-client unzip zip tar gzip xz-utils \

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  packages: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -104,79 +105,77 @@ jobs:
           name: ragents-acp-darwin-aarch64
           path: dist/*
 
-  build-docker:
-    name: Docker Suite (${{ matrix.arch }})
+  publish-docker:
+    name: Docker Multi-Arch (GHCR)
     needs: [build-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            artifact: ragents-acp-linux-x86_64-musl
-          - arch: arm64
-            artifact: ragents-acp-linux-aarch64-musl
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download ragents-acp binary artifact
+      - name: Download Linux binary artifacts
         uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
           path: downloaded-acp
 
-      - name: Stage ragents-acp, ragents suite & offline WASM registries
+      - name: Stage ragents-acp, ragents suite & offline WASM registries (amd64 + arm64)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p ".docker-stage/bin/${{ matrix.arch }}"
-          (cd downloaded-acp && sha256sum -c "${{ matrix.artifact }}.tar.gz.sha256")
-          tar -xzf "downloaded-acp/${{ matrix.artifact }}.tar.gz" -C ".docker-stage/bin/${{ matrix.arch }}"
-          chmod 0755 ".docker-stage/bin/${{ matrix.arch }}/ragents-acp"
-          python3 scripts/stage-docker-assets.py \
-            --arch "${{ matrix.arch }}" \
-            --out .docker-stage
-          ls -lh ".docker-stage/bin/${{ matrix.arch }}"
+          mkdir -p .docker-stage/bin/amd64 .docker-stage/bin/arm64
+          (cd downloaded-acp/ragents-acp-linux-x86_64-musl && sha256sum -c ragents-acp-linux-x86_64-musl.tar.gz.sha256)
+          tar -xzf downloaded-acp/ragents-acp-linux-x86_64-musl/ragents-acp-linux-x86_64-musl.tar.gz -C .docker-stage/bin/amd64
+          chmod 0755 .docker-stage/bin/amd64/ragents-acp
+
+          (cd downloaded-acp/ragents-acp-linux-aarch64-musl && sha256sum -c ragents-acp-linux-aarch64-musl.tar.gz.sha256)
+          tar -xzf downloaded-acp/ragents-acp-linux-aarch64-musl/ragents-acp-linux-aarch64-musl.tar.gz -C .docker-stage/bin/arm64
+          chmod 0755 .docker-stage/bin/arm64/ragents-acp
+
+          python3 scripts/stage-docker-assets.py --arch amd64 --out .docker-stage
+          python3 scripts/stage-docker-assets.py --arch arm64 --out .docker-stage --skip-registry
+          ls -lh .docker-stage/bin/amd64 .docker-stage/bin/arm64
 
       - name: Set up QEMU
-        if: ${{ matrix.arch != 'amd64' }}
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build multi-component Debian image
-        run: |
-          docker buildx build \
-            --platform "linux/${{ matrix.arch }}" \
-            --build-arg ACP_STAGE=prebuilt \
-            --tag "ragents-acp-suite:${{ github.ref_name }}" \
-            --tag "ragents-acp-suite:latest" \
-            --load \
-            .
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Smoke-test container binaries & registries
+      - name: Compute lowercase GHCR image name
+        id: meta
         run: |
-          docker run --rm --platform "linux/${{ matrix.arch }}" --entrypoint bash \
-            "ragents-acp-suite:${{ github.ref_name }}" -c '
-              set -euo pipefail
-              ragents --version
-              ragents-acp --version
-              test -x /usr/local/bin/ragents-core-worker
-              test -x /usr/local/bin/ragents-chat
-              test -f /opt/ragents/registry/default/index.json
-              test -f /opt/ragents/registry/chatroom/index.json
-              uv --version
-              bwrap --version
-            '
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=ghcr.io/${OWNER}/ragents-acp-suite" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke-test full suite startup (amd64)
-        if: ${{ matrix.arch == 'amd64' }}
+      - name: Build & smoke-test linux/amd64 image
         run: |
           set -euo pipefail
+          docker buildx build \
+            --platform linux/amd64 \
+            --build-arg ACP_STAGE=prebuilt \
+            --tag "ragents-acp-smoke:amd64" \
+            --load \
+            .
+          docker run --rm --platform linux/amd64 --entrypoint bash ragents-acp-smoke:amd64 -c '
+            set -euo pipefail
+            ragents --version
+            ragents-acp --version
+            test -x /usr/local/bin/ragents-core-worker
+            test -x /usr/local/bin/ragents-chat
+            test -f /opt/ragents/registry/default/index.json
+            test -f /opt/ragents/registry/chatroom/index.json
+            uv --version
+            bwrap --version
+          '
           CID=$(docker run -d \
             -p 18787:8787 -p 18080:8080 -p 18090:8090 \
             -e RAGENTS_AUTH_TOKEN=ci-smoke-token \
@@ -184,7 +183,7 @@ jobs:
             -e RAGENTS_API_KEY=sk-ci-placeholder \
             -e RAGENTS_MODEL=ci-test-model \
             -e RAGENTS_AUTO_DISCOVER_MODELS=false \
-            "ragents-acp-suite:${{ github.ref_name }}")
+            ragents-acp-smoke:amd64)
           trap 'docker logs "$CID" || true; docker rm -f "$CID" || true' EXIT
           for _ in $(seq 1 60); do
             if curl -sf http://127.0.0.1:18787/health >/dev/null \
@@ -198,29 +197,45 @@ jobs:
           echo "Full suite startup smoke test timed out" >&2
           exit 1
 
-      - name: Export compressed Docker image tarball
+      - name: Build & smoke-test linux/arm64 image
         run: |
-          mkdir -p dist
-          ARCHIVE="ragents-acp-suite-image-linux-${{ matrix.arch }}.tar.gz"
-          docker save "ragents-acp-suite:${{ github.ref_name }}" "ragents-acp-suite:latest" \
-            | gzip -9 > "dist/${ARCHIVE}"
-          (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
-          ls -lh dist
+          set -euo pipefail
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg ACP_STAGE=prebuilt \
+            --tag "ragents-acp-smoke:arm64" \
+            --load \
+            .
+          docker run --rm --platform linux/arm64 --entrypoint bash ragents-acp-smoke:arm64 -c '
+            set -euo pipefail
+            ragents --version
+            ragents-acp --version
+            test -x /usr/local/bin/ragents-core-worker
+            test -x /usr/local/bin/ragents-chat
+            test -f /opt/ragents/registry/default/index.json
+            test -f /opt/ragents/registry/chatroom/index.json
+            uv --version
+            bwrap --version
+          '
 
-      - name: Upload Docker image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ragents-acp-suite-image-linux-${{ matrix.arch }}
-          path: dist/*
+      - name: Push unified multi-arch manifest to GHCR
+        run: |
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg ACP_STAGE=prebuilt \
+            --tag "${{ steps.meta.outputs.image }}:${{ github.ref_name }}" \
+            --tag "${{ steps.meta.outputs.image }}:latest" \
+            --push \
+            .
 
   release:
     name: Publish GitHub Release
-    needs: [build-linux, build-darwin, build-docker]
-    if: ${{ always() && needs.build-linux.result == 'success' && needs.build-docker.result == 'success' }}
+    needs: [build-linux, build-darwin, publish-docker]
+    if: ${{ always() && needs.build-linux.result == 'success' && needs.publish-docker.result == 'success' }}
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Download build artifacts
+      - name: Download binary build artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -232,8 +247,22 @@ jobs:
           (cd release-assets && sha256sum *.tar.gz > SHA256SUMS.txt)
           ls -lh release-assets
 
+      - name: Compute GHCR image reference
+        id: meta
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image=ghcr.io/${OWNER}/ragents-acp-suite:${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          echo "latest=ghcr.io/${OWNER}/ragents-acp-suite:latest" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: release-assets/*
           generate_release_notes: true
+          body: |
+            ### Multi-Arch Docker Image (GHCR)
+            ```bash
+            docker pull ${{ steps.meta.outputs.image }}
+            # or: docker pull ${{ steps.meta.outputs.latest }}
+            ```
+            Supports `linux/amd64` and `linux/arm64` (`debian:trixie-slim` with `ragents`, `ragents-core-worker`, `ragents-chat`, `ragents-acp`, and bundled offline WASM registries). See [README.md](https://github.com/${{ github.repository }}#readme) for full `docker run` instructions.
