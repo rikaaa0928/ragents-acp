@@ -104,10 +104,119 @@ jobs:
           name: ragents-acp-darwin-aarch64
           path: dist/*
 
+  build-docker:
+    name: Docker Suite (${{ matrix.arch }})
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            artifact: ragents-acp-linux-x86_64-musl
+          - arch: arm64
+            artifact: ragents-acp-linux-aarch64-musl
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download ragents-acp binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: downloaded-acp
+
+      - name: Stage ragents-acp, ragents suite & offline WASM registries
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ".docker-stage/bin/${{ matrix.arch }}"
+          (cd downloaded-acp && sha256sum -c "${{ matrix.artifact }}.tar.gz.sha256")
+          tar -xzf "downloaded-acp/${{ matrix.artifact }}.tar.gz" -C ".docker-stage/bin/${{ matrix.arch }}"
+          chmod 0755 ".docker-stage/bin/${{ matrix.arch }}/ragents-acp"
+          python3 scripts/stage-docker-assets.py \
+            --arch "${{ matrix.arch }}" \
+            --out .docker-stage
+          ls -lh ".docker-stage/bin/${{ matrix.arch }}"
+
+      - name: Set up QEMU
+        if: ${{ matrix.arch != 'amd64' }}
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build multi-component Debian image
+        run: |
+          docker buildx build \
+            --platform "linux/${{ matrix.arch }}" \
+            --build-arg ACP_STAGE=prebuilt \
+            --tag "ragents-acp-suite:${{ github.ref_name }}" \
+            --tag "ragents-acp-suite:latest" \
+            --load \
+            .
+
+      - name: Smoke-test container binaries & registries
+        run: |
+          docker run --rm --platform "linux/${{ matrix.arch }}" --entrypoint bash \
+            "ragents-acp-suite:${{ github.ref_name }}" -c '
+              set -euo pipefail
+              ragents --version
+              ragents-acp --version
+              test -x /usr/local/bin/ragents-core-worker
+              test -x /usr/local/bin/ragents-chat
+              test -f /opt/ragents/registry/default/index.json
+              test -f /opt/ragents/registry/chatroom/index.json
+              uv --version
+              bwrap --version
+            '
+
+      - name: Smoke-test full suite startup (amd64)
+        if: ${{ matrix.arch == 'amd64' }}
+        run: |
+          set -euo pipefail
+          CID=$(docker run -d \
+            -p 18787:8787 -p 18080:8080 -p 18090:8090 \
+            -e RAGENTS_AUTH_TOKEN=ci-smoke-token \
+            -e RAGENTS_BASE_URL=http://127.0.0.1:19999/v1 \
+            -e RAGENTS_API_KEY=sk-ci-placeholder \
+            -e RAGENTS_MODEL=ci-test-model \
+            -e RAGENTS_AUTO_DISCOVER_MODELS=false \
+            "ragents-acp-suite:${{ github.ref_name }}")
+          trap 'docker logs "$CID" || true; docker rm -f "$CID" || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18787/health >/dev/null \
+              && curl -sf -H "Authorization: Bearer ci-smoke-token" http://127.0.0.1:18080/api/v1/nodes \
+                | jq -e 'any(.[]; .status.phase == "ready")' >/dev/null \
+              && curl -sf http://127.0.0.1:18090/api/v1/auth/status >/dev/null; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          echo "Full suite startup smoke test timed out" >&2
+          exit 1
+
+      - name: Export compressed Docker image tarball
+        run: |
+          mkdir -p dist
+          ARCHIVE="ragents-acp-suite-image-linux-${{ matrix.arch }}.tar.gz"
+          docker save "ragents-acp-suite:${{ github.ref_name }}" "ragents-acp-suite:latest" \
+            | gzip -9 > "dist/${ARCHIVE}"
+          (cd dist && sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256")
+          ls -lh dist
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ragents-acp-suite-image-linux-${{ matrix.arch }}
+          path: dist/*
+
   release:
     name: Publish GitHub Release
-    needs: [build-linux, build-darwin]
-    if: ${{ always() && needs.build-linux.result == 'success' }}
+    needs: [build-linux, build-darwin, build-docker]
+    if: ${{ always() && needs.build-linux.result == 'success' && needs.build-docker.result == 'success' }}
     runs-on: ubuntu-24.04
 
     steps:
@@ -116,11 +225,12 @@ jobs:
         with:
           path: artifacts
 
-      - name: Collect release assets
+      - name: Collect release assets & SHA256SUMS.txt
         run: |
           mkdir -p release-assets
           find artifacts -type f -exec mv {} release-assets/ \;
-          ls -la release-assets
+          (cd release-assets && sha256sum *.tar.gz > SHA256SUMS.txt)
+          ls -lh release-assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

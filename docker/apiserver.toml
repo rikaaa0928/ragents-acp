@@ -1,0 +1,68 @@
+auto_discover_models = true
+
+[[extensions.repositories]]
+name = "default"
+index_url = "file:///opt/ragents/registry/default/index.json"
+enabled = true
+
+[[extensions.repositories]]
+name = "chatroom"
+index_url = "file:///opt/ragents/registry/chatroom/index.json"
+enabled = true
+
+[[extensions.install]]
+id = "shell"
+version = "latest"
+enabled = true
+config = { default_timeout_seconds = 600, max_output_lines = 2000, max_output_bytes = 51200 }
+
+[[extensions.install]]
+id = "file_editor"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "image_viewer"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "agents_md"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "skills"
+version = "latest"
+enabled = true
+config = { include_workspace = true, include_global = false }
+
+[[extensions.install]]
+id = "compaction"
+version = "latest"
+enabled = true
+config = { enabled = true, trigger_tokens = 510000, keep_recent_tokens = 64000 }
+
+[[extensions.install]]
+id = "session_history"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "permissions"
+version = "latest"
+enabled = true
+
+# Chatroom & browser extensions remain available to `ragents-chat` sessions via
+# SessionExtensionOverride without injecting chatroom tools into ACP sessions.
+[[extensions.install]]
+id = "chatroom:chatroom"
+version = "latest"
+enabled = false
+filter_env = ["RAGENTS_CHAT_AUTH_TOKEN"]
+
+[[extensions.install]]
+id = "chatroom:browser"
+version = "latest"
+enabled = false
+filter_env = ["RAGENTS_CHAT_AUTH_TOKEN"]

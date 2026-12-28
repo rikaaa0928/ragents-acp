@@ -132,15 +132,192 @@ ragents-acp serve \
 | :--- | :--- | :--- | :--- |
 | `--listen <addr>` | `RAGENTS_ACP_LISTEN` | `127.0.0.1:8787` | HTTP/SSE & WebSocket 监听地址 |
 | `--path <path>` | `RAGENTS_ACP_PATH` | `/acp` | ACP 端点路径 |
-| `--cors-origin <url>` | — | 无 | 允许的浏览器 CORS 来源（可重复） |
-| `--cors-allow-any` | — | `false` | 允许任意浏览器 CORS 来源 |
+| `--cors-origin <url>` | `RAGENTS_ACP_CORS_ORIGINS` | 无 | 允许的浏览器 CORS 来源（可重复，环境变量支持逗号分隔） |
+| `--cors-allow-any` | `RAGENTS_ACP_CORS_ALLOW_ANY` | `false` | 允许任意浏览器 CORS 来源 |
 | `--gateway-token <tok>` | `RAGENTS_ACP_GATEWAY_TOKEN` | 无 | 要求 `/acp` 请求携带 HTTP `Authorization: Bearer <tok>` |
 | `--ws-max-message-bytes` | — | 库默认 | WebSocket 单消息最大字节数 |
 | `--ws-max-frame-bytes` | — | 库默认 | WebSocket 单帧最大字节数 |
 
 ---
 
-## 5. 自定义扩展 RPC（`_ragents/*`）
+## 5. Docker 一体化套件镜像使用教程（`linux/amd64` & `linux/arm64`）
+
+每个 `v*.*.*` Release 除提供静态二进制外，还会构建并上传基于 **`debian:trixie-slim`** 的多架构 Docker 镜像归档：
+
+- `ragents-acp-suite-image-linux-amd64.tar.gz`（x86_64）
+- `ragents-acp-suite-image-linux-arm64.tar.gz`（ARM64）
+
+镜像内打包了最新静态 `musl` 版 **`ragents`**、**`ragents-core-worker`**、**`ragents-chat`**、**`ragents-acp`**，预装 `bubblewrap`、`git`、`ripgrep`、`fd`、`jq`、`sqlite3`、`python3`、`uv`/`uvx`，并**内置完整离线 WASM 扩展仓库**（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions` 及 `chatroom:*`），无网环境也能秒级拉起。
+
+### 5.1 从 GitHub Release 下载并导入镜像
+
+```bash
+VERSION=v0.2.0
+ARCH=amd64   # ARM64 主机改为 arm64
+
+curl -fsSLO "https://github.com/rikaaa0928/ragents-acp/releases/download/${VERSION}/ragents-acp-suite-image-linux-${ARCH}.tar.gz"
+curl -fsSLO "https://github.com/rikaaa0928/ragents-acp/releases/download/${VERSION}/ragents-acp-suite-image-linux-${ARCH}.tar.gz.sha256"
+sha256sum -c "ragents-acp-suite-image-linux-${ARCH}.tar.gz.sha256"
+
+docker load -i "ragents-acp-suite-image-linux-${ARCH}.tar.gz"
+# 同时可用 podman load -i ...
+```
+
+导入后镜像带 `ragents-acp-suite:${VERSION}` 与 `ragents-acp-suite:latest` 两个标签。
+
+### 5.2 环境变量一键启动全套组件（最简用法）
+
+一条 `docker run` 会自动按顺序拉起 `ragents-apiserver`（`:8080`）→ `ragents-daemon` → `ragents-chat`（`:8090`）→ `ragents-acp serve`（`:8787`）：
+
+```bash
+docker run -d --name ragents-acp-suite \
+  -p 8787:8787 \
+  -p 8080:8080 \
+  -p 8090:8090 \
+  --cap-add SYS_ADMIN \
+  --security-opt seccomp=unconfined \
+  -e RAGENTS_BASE_URL="https://api.openai.com/v1" \
+  -e RAGENTS_API_KEY="sk-your-key" \
+  -e RAGENTS_MODEL="gpt-4.1" \
+  -e RAGENTS_AUTH_TOKEN="cluster-secret-token" \
+  -e RAGENTS_ACP_GATEWAY_TOKEN="acp-gateway-token" \
+  -v "$PWD:/workspace" \
+  -v ragents_suite_data:/var/lib/ragents \
+  ragents-acp-suite:latest
+```
+
+- 验证就绪：
+  - ACP 健康检查：`curl -sf http://127.0.0.1:8787/health`（端点：`http://127.0.0.1:8787/acp` / `ws://127.0.0.1:8787/acp`）
+  - 控制面节点状态：`curl -sf -H "Authorization: Bearer cluster-secret-token" http://127.0.0.1:8080/api/v1/nodes`
+  - Chatroom Web UI：浏览器打开 `http://127.0.0.1:8090`（若不需要 Chatroom，传 `-e RAGENTS_ENABLE_CHAT=false` 即可）
+- **关于 `bubblewrap` 权限参数**：推荐带上 `--cap-add SYS_ADMIN --security-opt seccomp=unconfined` 以启用 Linux `bwrap` OS 级命名空间沙箱（Podman 根外/rootless 可用 `--security-opt label=disable`）；在受限环境不传时，`ragents-daemon` 会自动降级为策略层 + 子进程沙箱，仍可正常运行。
+- **关于工作目录绑定**：容器默认 `RAGENTS_ACP_MODE=auto`（检测到单 `Ready` 节点时自动采用 `Pinned` 绑定客户端传入的 `cwd`）。若从远端笔记本 IDE 连接且客户机路径不在容器内，可改为 `-e RAGENTS_ACP_MODE=floating`。
+
+### 5.3 容器挂载路径与常用环境变量一览
+
+#### 标准挂载目录
+
+| 容器路径 | 用途 | 挂载示例 |
+| :--- | :--- | :--- |
+| `/workspace` | 默认工作目录（已在节点白名单内） | `-v "$PWD:/workspace"` |
+| `/workspaces` | 多项目统一挂载父目录（已在白名单内） | `-v "$HOME/src:/workspaces"` |
+| `/etc/ragents` | 自定义 `apiserver.toml` / `daemon.toml` 目录 | `-v "$PWD/config:/etc/ragents:ro"` |
+| `/var/lib/ragents` | 持久化 SQLite（控制面 & 聊天室）与 WASM 缓存 | `-v ragents_data:/var/lib/ragents` |
+
+> 若挂载了任意其他容器内工作区路径（如 `-v /my/repo:/repo`），可追加 `-e RAGENTS_ALLOWED_WORKSPACE_DIRS="/tmp,/workspace,/workspaces,/repo"`，或直接加 `-w /repo`（entrypoint 会自动将当前 `$PWD` 加入默认白名单）。
+> 若挂载的 `/etc/ragents` 仅包含 `apiserver.toml` 或仅包含 `daemon.toml`，未挂载的另一份会自动回退使用镜像内置默认模板 `/etc/ragents-defaults/`。
+
+#### 容器专属控制变量（其余 LLM / ACP 参数见第 4 节）
+
+| 环境变量 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `RAGENTS_BASE_URL` | 无（也可写进 `apiserver.toml`） | OpenResponses 上游端点（支持逗号分隔多个 URL） |
+| `RAGENTS_API_KEY` | 无 | 默认模型 API Key |
+| `RAGENTS_MODEL` | 探测或 `apiserver.toml` 默认值 | 集群、ACP 与 Chatroom 默认模型 |
+| `RAGENTS_SYSTEM_PROMPT` | 无 | 集群全局基线提示词 |
+| `RAGENTS_AUTO_DISCOVER_MODELS` | `true` | 是否启动时请求 `/v1/models` 自动发现模型 |
+| `RAGENTS_ENABLE_APISERVER` | `true` | 是否在容器内启动 `ragents apiserver` |
+| `RAGENTS_ENABLE_DAEMON` | `true` | 是否在容器内启动 `ragents daemon` |
+| `RAGENTS_ENABLE_CHAT` | `serve`: `true` / `stdio`: `false` | 是否启动 `ragents-chat` Web 服务 |
+| `RAGENTS_APISERVER_BIND` | `0.0.0.0:8080` | 内置控制面监听地址 |
+| `RAGENTS_CHAT_LISTEN` | `0.0.0.0:8090` | 内置 `ragents-chat` 监听地址 |
+| `RAGENTS_CHAT_CALLBACK_URL` | `http://127.0.0.1:<port>` | `chatroom.wasm` 回调地址 |
+| `RAGENTS_CHAT_AUTH_TOKEN` | 无 | Chatroom Web / API 访问令牌 |
+| `RAGENTS_APISERVER_CONFIG` | 自动探测 `/etc/ragents/apiserver.toml` | 显式指定控制面 TOML 路径 |
+| `RAGENTS_DAEMON_CONFIG` | 自动探测 `/etc/ragents/daemon.toml` | 显式指定节点 TOML 路径 |
+| `RAGENTS_CONFIG_DIR` | 无 | 自定义配置目录（同时查找 `apiserver.toml` / `daemon.toml`） |
+| `RAGENTS_ALLOWED_WORKSPACE_DIRS` | `/tmp,/workspace,/workspaces,/var/lib/ragents/workspaces` | 允许 Pinned 绑定的工作区父目录白名单 |
+
+### 5.4 自定义多 Provider 配置目录挂载示例
+
+准备 `./my-config/apiserver.toml`（无需写死 Key，引用环境变量即可）：
+
+```toml
+auto_discover_models = true
+default_model = "gpt-4.1"
+
+[[providers]]
+name = "openai-main"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+
+[[extensions.repositories]]
+name = "default"
+index_url = "file:///opt/ragents/registry/default/index.json"
+enabled = true
+
+[[extensions.install]]
+id = "shell"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "file_editor"
+version = "latest"
+enabled = true
+
+[[extensions.install]]
+id = "compaction"
+version = "latest"
+enabled = true
+```
+
+启动容器挂载该目录并注入对应密钥环境变量：
+
+```bash
+docker run -d --name ragents-acp-suite \
+  -p 8787:8787 \
+  -v "$PWD/my-config:/etc/ragents:ro" \
+  -v "$PWD:/workspace" \
+  -v ragents_data:/var/lib/ragents \
+  -e OPENAI_API_KEY="sk-xxx" \
+  ragents-acp-suite:latest
+```
+
+### 5.5 常见运行子命令
+
+- **IDE `stdio` 一体化模式**（在容器后台拉起 `apiserver` + `daemon`，日志全部走 `stderr`，`stdout` 保持纯 ACP JSON-RPC）：
+  ```json
+  {
+    "agent_servers": {
+      "ragents-docker": {
+        "command": "docker",
+        "args": [
+          "run", "-i", "--rm",
+          "-v", "/path/to/repo:/workspace",
+          "-v", "ragents_stdio_data:/var/lib/ragents",
+          "-e", "RAGENTS_BASE_URL=https://api.openai.com/v1",
+          "-e", "RAGENTS_API_KEY=sk-xxx",
+          "-e", "RAGENTS_MODEL=gpt-4.1",
+          "ragents-acp-suite:latest",
+          "stdio"
+        ]
+      }
+    }
+  }
+  ```
+- **仅启动 `ragents-acp` 连接已有外部 `ragents-apiserver`**：
+  ```bash
+  docker run -d -p 8787:8787 \
+    -e RAGENTS_SERVER_URL="http://external-apiserver:8080" \
+    -e RAGENTS_AUTH_TOKEN="cluster-token" \
+    ragents-acp-suite:latest acp-only --mode floating
+  ```
+- **单组件调试/拆分部署**：支持直接传 `apiserver`、`daemon`、`chat` 或 `ragents ...` 子命令复用同一镜像。
+
+### 5.6 本地自行构建镜像
+
+```bash
+# 直接基于源码构建当前架构镜像（自动拉取最新 ragents / ragents-chat 与离线 WASM 仓库）
+docker build -t ragents-acp-suite:local .
+
+# 多架构构建（amd64 + arm64）
+docker buildx build --platform linux/amd64,linux/arm64 -t ragents-acp-suite:local .
+```
+
+---
+
+## 6. 自定义扩展 RPC（`_ragents/*`）
 
 除标准 ACP v1 方法外，直接暴露以下 `ExtRequest` 方法（完整协议映射见 [`docs/interfaces/01-acp-v1-mapping.md`](docs/interfaces/01-acp-v1-mapping.md)）：
 
@@ -161,7 +338,7 @@ ragents-acp serve \
 
 ---
 
-## 6. 开发与测试
+## 7. 开发与测试
 
 ```bash
 cargo fmt --all -- --check

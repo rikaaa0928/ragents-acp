@@ -1,6 +1,6 @@
 [package]
 name = "ragents-acp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "ACP v1 (Agent Client Protocol) stdio and HTTP/WS gateway for ragents"

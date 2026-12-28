@@ -76,11 +76,15 @@ struct ServeArgs {
     /// HTTP path for the ACP endpoint
     #[arg(long, env = "RAGENTS_ACP_PATH", default_value = "/acp")]
     path: String,
-    /// Allowed browser CORS origin (repeatable)
-    #[arg(long = "cors-origin")]
+    /// Allowed browser CORS origin (repeatable, or comma-separated via env)
+    #[arg(
+        long = "cors-origin",
+        env = "RAGENTS_ACP_CORS_ORIGINS",
+        value_delimiter = ','
+    )]
     cors_origins: Vec<String>,
     /// Allow any browser CORS origin
-    #[arg(long, default_value_t = false)]
+    #[arg(long, env = "RAGENTS_ACP_CORS_ALLOW_ANY", default_value_t = false)]
     cors_allow_any: bool,
     /// Optional Bearer token required on HTTP/WS /acp requests
     #[arg(long, env = "RAGENTS_ACP_GATEWAY_TOKEN")]

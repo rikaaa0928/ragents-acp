@@ -1,0 +1,32 @@
+node_id = "node-docker-01"
+server_url = "http://127.0.0.1:8080"
+executor_mode = "subprocess"
+max_concurrent_runners = 8
+max_tool_calls_per_turn = 10
+default_system_prompt = "You are a helpful AI engineering assistant running inside the ragents ACP suite container."
+use_cluster_models = true
+auto_discover_models = true
+temp_root_dir = "/tmp/ragents/daemon-tmp"
+extensions_dir = "/var/lib/ragents/extensions"
+max_cached_extension_versions = 3
+allowed_workspace_dirs = ["/tmp", "/workspace", "/workspaces", "/var/lib/ragents/workspaces"]
+
+[labels]
+env = "docker"
+role = "worker"
+
+[default_permissions.file_read]
+allow = ["."]
+default = "ask"
+
+[default_permissions.file_write]
+allow = ["."]
+default = "ask"
+
+[default_permissions.command_work_dir]
+allow = ["."]
+default = "ask"
+
+[default_permissions.http_hosts]
+allow = []
+default = "ask"
