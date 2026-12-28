@@ -31,7 +31,7 @@ COPY src ./src
 COPY scripts/stage-docker-assets.py /tmp/stage-docker-assets.py
 
 RUN ARCH="${TARGETARCH:-$(uname -m)}" \
-    && cargo build --release --bin ragents-acp \
+    && cargo build --release --no-default-features --bin ragents-acp \
     && mkdir -p /stage/bin \
     && cp target/release/ragents-acp /stage/bin/ragents-acp \
     && python3 /tmp/stage-docker-assets.py \

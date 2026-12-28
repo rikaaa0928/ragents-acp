@@ -1,13 +1,27 @@
 [package]
 name = "ragents-acp"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
-description = "ACP v1 (Agent Client Protocol) stdio and HTTP/WS gateway for ragents"
+description = "ACP v1 (Agent Client Protocol) stdio, HTTP/WS gateway, and all-in-one CLI for ragents"
+
+[features]
+default = ["embedded"]
+embedded = [
+    "dep:ragents-apiserver",
+    "dep:ragents-core",
+    "dep:ragents-daemon",
+    "dep:dirs",
+]
 
 [[bin]]
 name = "ragents-acp"
 path = "src/main.rs"
+
+[[bin]]
+name = "ragents-acp-aio"
+path = "src/bin/ragents_acp_aio.rs"
+required-features = ["embedded"]
 
 [dependencies]
 agent-client-protocol = { version = "5.10.0", features = [
@@ -21,13 +35,18 @@ agent-client-protocol = { version = "5.10.0", features = [
 agent-client-protocol-http = { version = "5.10.0", features = ["server"] }
 ragents-client = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
 ragents-protocol = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
+ragents-apiserver = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main", optional = true }
+ragents-core = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main", optional = true }
+ragents-daemon = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main", optional = true }
 anyhow = "1.0"
 axum = "0.8"
 clap = { version = "4.5", features = ["derive", "env"] }
+dirs = { version = "5.0", optional = true }
 futures = "0.3"
 openresponses-rust = "2026.7.26"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
@@ -42,5 +61,4 @@ ragents-apiserver = { git = "https://github.com/rikaaa0928/ragents.git", branch 
 ragents-core = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
 ragents-daemon = { git = "https://github.com/rikaaa0928/ragents.git", branch = "main" }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
-sha2 = "0.10"
 tempfile = "3.10"

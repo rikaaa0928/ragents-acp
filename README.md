@@ -1,6 +1,9 @@
 # `ragents-acp` — ACP v1 (Agent Client Protocol) Gateway for `ragents`
 
-`ragents-acp` 为 [ragents](https://github.com/rikaaa0928/ragents) 控制面提供完整的 **ACP v1（Agent Client Protocol）** 对外网关（基于 `agent-client-protocol` `5.x` `Agent.v1()` 与 `agent-client-protocol-http`），**零修改**直接对接 `ragents-apiserver`：
+`ragents-acp` 为 [ragents](https://github.com/rikaaa0928/ragents) 控制面提供完整的 **ACP v1（Agent Client Protocol）** 接入方案（基于 `agent-client-protocol` `5.x` `Agent.v1()` 与 `agent-client-protocol-http`），同时提供两种二进制形态：
+
+- **`ragents-acp`**（轻量纯网关，仅依赖 `ragents-client` + `ragents-protocol`）：零修改直连已有 `ragents-apiserver` 集群；
+- **`ragents-acp-aio`**（单文件 All-in-One CLI）：内置 `ragents-apiserver` + `ragents-daemon` + `core-worker`（通过 `internal-core-worker` 单二进制自举隔离执行）与 `ragents-acp`，启动即开箱提供完整 ACP 服务。
 
 ```text
 IDE / HTTP / WebSocket Client
@@ -47,18 +50,63 @@ IDE / HTTP / WebSocket Client
 ### 2.1 从源码构建
 
 ```bash
-# 调试/本机构建
-cargo build --release --bin ragents-acp
+# 同时构建 ragents-acp 与单文件 All-in-One CLI ragents-acp-aio
+cargo build --release
+
+# 仅构建轻量网关版 ragents-acp（不内嵌 apiserver / daemon / wasmtime）
+cargo build --release --no-default-features --bin ragents-acp
+
+# 仅构建 All-in-One CLI ragents-acp-aio
+cargo build --release --features embedded --bin ragents-acp-aio
 
 # Linux 静态 musl 构建（x86_64 / aarch64，与 Release CI 一致）
-cargo zigbuild --release --target x86_64-unknown-linux-musl --bin ragents-acp
+cargo zigbuild --release --features embedded --target x86_64-unknown-linux-musl --bin ragents-acp-aio
 ```
 
 ---
 
 ## 3. 快速使用示例
 
-### 3.1 本地 IDE `stdio` 模式（以 Zed `settings.json` 为例）
+### 3.1 单文件 All-in-One CLI（`ragents-acp-aio`，推荐本地直接起 ACP）
+
+无需单独提前启动 `ragents apiserver` / `ragents daemon` / `ragents-core-worker`：
+
+- **自动工作目录白名单**：启动时自动将当前工作目录（启动目录，含软链真实路径）、`--workdir` 与 `RAGENTS_ALLOWED_WORKSPACE_DIRS` 纳入节点工作区白名单；
+- **轻量在线扩展方案**：未显式配置 `[extensions]` 时，自动注册官方在线仓库（`https://rikaaa0928.github.io/ragents/index.json`）与 8 个核心扩展（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions`），首次启动拉取并缓存在 `~/.config/ragents/extensions/`，后续可直接复用；
+- **按项目隔离持久化**：未传 `--db` / `--ephemeral` 时，SQLite 自动保存在 XDG 数据目录 `~/.local/share/ragents/aio/<startup_hash>.sqlite3`，既保留会话历史又不会弄脏项目目录。
+
+#### Zed `settings.json` 单二进制直接启动：
+
+```json
+{
+  "agent_servers": {
+    "ragents-aio": {
+      "command": "/path/to/ragents-acp-aio",
+      "args": ["stdio"],
+      "env": {
+        "RAGENTS_BASE_URL": "https://api.openai.com/v1",
+        "RAGENTS_API_KEY": "sk-your-key",
+        "RAGENTS_MODEL": "gpt-4.1"
+      }
+    }
+  }
+}
+```
+
+#### 本地一键启动 All-in-One HTTP/SSE + WebSocket 网关：
+
+```bash
+RAGENTS_BASE_URL="https://api.openai.com/v1" \
+RAGENTS_API_KEY="sk-your-key" \
+RAGENTS_MODEL="gpt-4.1" \
+ragents-acp-aio serve --listen 127.0.0.1:8787
+```
+
+> 常用附加参数：`--ephemeral`（内存临时库）、`--db <path>`、`--apiserver-config <toml>`、`--daemon-config <toml>`、`--workdir <dir>`、`--no-default-extensions`。
+
+### 3.2 轻量网关连接已有集群（`ragents-acp`）
+
+#### 本地 IDE `stdio` 模式（以 Zed `settings.json` 为例）
 
 ```json
 {
@@ -80,7 +128,7 @@ cargo zigbuild --release --target x86_64-unknown-linux-musl --bin ragents-acp
 
 - `--mode auto`（`stdio` 默认）：当传入 `--node` 或集群当前恰有 1 个 `Ready` 节点时采用 `Pinned` 绑定客户端 `cwd`，否则自动回退为 `Floating`（也支持显式 `--mode pinned --node <id>` 或 `--mode floating`）。
 
-### 3.2 远程 HTTP/SSE + WebSocket 网关
+### 3.3 远程 HTTP/SSE + WebSocket 网关（`ragents-acp serve`）
 
 ```bash
 ragents-acp serve \

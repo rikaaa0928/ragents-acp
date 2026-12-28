@@ -1,7 +1,10 @@
 pub mod agent;
 pub mod auth;
+pub mod cli_common;
 pub mod commands;
 pub mod config;
+#[cfg(feature = "embedded")]
+pub mod embedded;
 pub mod event_pump;
 pub mod http_gateway;
 pub mod session_control;

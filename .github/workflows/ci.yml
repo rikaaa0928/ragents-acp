@@ -37,5 +37,6 @@ jobs:
           bash -n docker/docker-entrypoint.sh
           python3 -m py_compile scripts/stage-docker-assets.py
       - run: cargo fmt --all -- --check
+      - run: cargo check --no-default-features --bin ragents-acp
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

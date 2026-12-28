@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+#[allow(dead_code)]
 pub struct ScriptedBackend {
     pub workspace_file: PathBuf,
     pub outside_file: PathBuf,
@@ -241,16 +242,20 @@ fn sha256_file(path: &Path) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-const PINNED_FILE_EDITOR_WASM_URL: &str =
+#[allow(dead_code)]
+pub const PINNED_FILE_EDITOR_WASM_URL: &str =
     "https://github.com/rikaaa0928/ragents/releases/download/ext%2Fall-r3/file_editor-0.1.0.wasm";
-const PINNED_FILE_EDITOR_WASM_SHA256: &str =
+#[allow(dead_code)]
+pub const PINNED_FILE_EDITOR_WASM_SHA256: &str =
     "d1aa21944dfc78091d1b85e022d6dceb70f80398c46d0bb82afd8234fd85bc64";
+#[allow(dead_code)]
 const PINNED_COMPACTION_WASM_URL: &str =
     "https://github.com/rikaaa0928/ragents/releases/download/ext%2Fall-r3/compaction-0.1.1.wasm";
+#[allow(dead_code)]
 const PINNED_COMPACTION_WASM_SHA256: &str =
     "76ebacd9d554ec530224f4fcb197054ca06464c33982ef88ad33b2ce0ca38fbe";
 
-fn resolve_wasm_source(
+pub fn resolve_wasm_source(
     env_var: &str,
     local_rel: &str,
     fallback_url: &str,
@@ -278,6 +283,7 @@ fn resolve_wasm_source(
     (fallback_url.to_string(), fallback_sha.to_string())
 }
 
+#[allow(dead_code)]
 pub async fn start_test_stack(
     auth_token: Option<&str>,
     workspace_file: PathBuf,
@@ -292,6 +298,7 @@ pub async fn start_test_stack(
     start_test_stack_ex(auth_token, workspace_file, outside_file, false).await
 }
 
+#[allow(dead_code)]
 pub async fn start_test_stack_ex(
     auth_token: Option<&str>,
     workspace_file: PathBuf,

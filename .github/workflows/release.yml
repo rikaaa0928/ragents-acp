@@ -23,8 +23,10 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             archive: ragents-acp-linux-x86_64-musl
+            aio_archive: ragents-acp-aio-linux-x86_64-musl
           - target: aarch64-unknown-linux-musl
             archive: ragents-acp-linux-aarch64-musl
+            aio_archive: ragents-acp-aio-linux-aarch64-musl
 
     steps:
       - name: Checkout repository
@@ -48,23 +50,35 @@ jobs:
       - name: Install cargo-zigbuild
         uses: taiki-e/install-action@cargo-zigbuild
 
-      - name: Build static musl release binary
+      - name: Build static musl release binaries (ragents-acp & ragents-acp-aio)
         run: |
-          cargo zigbuild --release --target "${{ matrix.target }}" --bin ragents-acp
+          cargo zigbuild --release --no-default-features --target "${{ matrix.target }}" --bin ragents-acp
+          cargo zigbuild --release --features embedded --target "${{ matrix.target }}" --bin ragents-acp-aio
 
-      - name: Package release archive
+      - name: Package release archives
         run: |
-          mkdir -p dist stage
-          cp "target/${{ matrix.target }}/release/ragents-acp" stage/ragents-acp
-          chmod 0755 stage/ragents-acp
-          tar -czf "dist/${{ matrix.archive }}.tar.gz" -C stage .
-          (cd dist && sha256sum "${{ matrix.archive }}.tar.gz" > "${{ matrix.archive }}.tar.gz.sha256")
+          mkdir -p dist-acp dist-aio stage-acp stage-aio
+          cp "target/${{ matrix.target }}/release/ragents-acp" stage-acp/ragents-acp
+          chmod 0755 stage-acp/ragents-acp
+          tar -czf "dist-acp/${{ matrix.archive }}.tar.gz" -C stage-acp .
+          (cd dist-acp && sha256sum "${{ matrix.archive }}.tar.gz" > "${{ matrix.archive }}.tar.gz.sha256")
 
-      - name: Upload binary artifact
+          cp "target/${{ matrix.target }}/release/ragents-acp-aio" stage-aio/ragents-acp-aio
+          chmod 0755 stage-aio/ragents-acp-aio
+          tar -czf "dist-aio/${{ matrix.aio_archive }}.tar.gz" -C stage-aio .
+          (cd dist-aio && sha256sum "${{ matrix.aio_archive }}.tar.gz" > "${{ matrix.aio_archive }}.tar.gz.sha256")
+
+      - name: Upload ragents-acp binary artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
-          path: dist/*
+          path: dist-acp/*
+
+      - name: Upload ragents-acp-aio binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.aio_archive }}
+          path: dist-aio/*
 
   build-darwin:
     name: Build (ragents-acp-darwin-aarch64)
@@ -86,18 +100,25 @@ jobs:
         with:
           key: aarch64-apple-darwin
 
-      - name: Build native macOS release binary
+      - name: Build native macOS release binaries (ragents-acp & ragents-acp-aio)
         run: |
-          cargo build --release --target aarch64-apple-darwin --bin ragents-acp
+          cargo build --release --no-default-features --target aarch64-apple-darwin --bin ragents-acp
+          cargo build --release --features embedded --target aarch64-apple-darwin --bin ragents-acp-aio
           strip target/aarch64-apple-darwin/release/ragents-acp
+          strip target/aarch64-apple-darwin/release/ragents-acp-aio
 
-      - name: Package release archive
+      - name: Package release archives
         run: |
-          mkdir -p dist stage
-          cp target/aarch64-apple-darwin/release/ragents-acp stage/ragents-acp
-          chmod 0755 stage/ragents-acp
-          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf dist/ragents-acp-darwin-aarch64.tar.gz -C stage .
+          mkdir -p dist stage-acp stage-aio
+          cp target/aarch64-apple-darwin/release/ragents-acp stage-acp/ragents-acp
+          chmod 0755 stage-acp/ragents-acp
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf dist/ragents-acp-darwin-aarch64.tar.gz -C stage-acp .
           (cd dist && shasum -a 256 ragents-acp-darwin-aarch64.tar.gz > ragents-acp-darwin-aarch64.tar.gz.sha256)
+
+          cp target/aarch64-apple-darwin/release/ragents-acp-aio stage-aio/ragents-acp-aio
+          chmod 0755 stage-aio/ragents-acp-aio
+          COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf dist/ragents-acp-aio-darwin-aarch64.tar.gz -C stage-aio .
+          (cd dist && shasum -a 256 ragents-acp-aio-darwin-aarch64.tar.gz > ragents-acp-aio-darwin-aarch64.tar.gz.sha256)
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
@@ -115,9 +136,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download Linux binary artifacts
+      - name: Download Linux ragents-acp binary artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: ragents-acp-linux-*
           path: downloaded-acp
 
       - name: Stage ragents-acp, ragents suite & offline WASM registries (amd64 + arm64)
