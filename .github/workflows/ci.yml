@@ -32,10 +32,6 @@ jobs:
           (cd "${{ runner.temp }}/wasm" && sha256sum -c file_editor-0.1.0.wasm.sha256 && sha256sum -c compaction-0.1.1.wasm.sha256)
           echo "RAGENTS_FILE_EDITOR_WASM=${{ runner.temp }}/wasm/file_editor-0.1.0.wasm" >> "$GITHUB_ENV"
           echo "RAGENTS_COMPACTION_WASM=${{ runner.temp }}/wasm/compaction-0.1.1.wasm" >> "$GITHUB_ENV"
-      - name: Validate Docker helper scripts
-        run: |
-          bash -n docker/docker-entrypoint.sh
-          python3 -m py_compile scripts/stage-docker-assets.py
       - run: cargo fmt --all -- --check
       - run: cargo check --no-default-features --bin ragents-acp
       - run: cargo clippy --all-targets -- -D warnings
