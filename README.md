@@ -84,9 +84,13 @@ cargo zigbuild --release --features embedded --target x86_64-unknown-linux-musl 
 
 无需单独提前启动 `ragents apiserver` / `ragents daemon` / `ragents-core-worker`：
 
+- **纯 UDS 内部通信（零 TCP 回退）**：内置 `apiserver` ↔ `daemon` ↔ ACP 桥接以及 `core-worker` 子进程沙箱通信**仅使用 Unix Domain Socket（UDS）**（支持 Linux 与 macOS），`stdio` 模式不监听任何本机 TCP 端口；
+- **多实例自动数据与端口隔离**：
+  - 按「启动工作区哈希 + `flock` 独占槽位」存放数据（`~/.local/share/ragents/aio/workspaces/<hash>/slot-0/`）：同目录单开重启自动延续 `slot-0` 会话历史；**同目录同时多开自动顺延占用 `slot-1` / `slot-2`…**，各自拥有独立 `db.sqlite3`、独立 `extensions/` 缓存与独立 `temp_root_dir`，零锁竞争、零租约互踩；
+  - 共享只增种子池 `~/.local/share/ragents/aio/blobs/` 自动硬链接/复用已校验的核心 `.wasm` 文件（免重复联网拉取），同时各实例 GC 与 `index.json` 互相隔离；
+  - `serve` 模式默认 `--listen 127.0.0.1:0` 自动分配空闲端口（也支持 `--listen <addr>` 固定或 `--uds <sock>` 纯 UDS 暴露网关），多开互不冲突，可通过 `ragents-acp-aio ps` 查看运行中实例与端点；
 - **自动工作目录白名单**：启动时自动将当前工作目录（启动目录，含软链真实路径）、`--workdir` 与 `RAGENTS_ALLOWED_WORKSPACE_DIRS` 纳入节点工作区白名单；
-- **轻量在线扩展方案**：未显式配置 `[extensions]` 时，自动注册官方在线仓库（`https://rikaaa0928.github.io/ragents/index.json`）与 8 个核心扩展（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions`），首次启动拉取并缓存在 `~/.config/ragents/extensions/`，后续可直接复用；
-- **按项目隔离持久化**：未传 `--db` / `--ephemeral` 时，SQLite 自动保存在 XDG 数据目录 `~/.local/share/ragents/aio/<startup_hash>.sqlite3`，既保留会话历史又不会弄脏项目目录。
+- **轻量在线扩展方案**：未显式配置 `[extensions]` 时，自动注册官方在线仓库（`https://rikaaa0928.github.io/ragents/index.json`）与 8 个核心扩展（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions`）。
 
 #### Zed `settings.json` 单二进制直接启动：
 
@@ -106,16 +110,20 @@ cargo zigbuild --release --features embedded --target x86_64-unknown-linux-musl 
 }
 ```
 
-#### 本地一键启动 All-in-One HTTP/SSE + WebSocket 网关：
+#### 本地一键启动 All-in-One 网关 & 查看运行实例：
 
 ```bash
+# 自动分配空闲端口（或传 --listen 127.0.0.1:8787 / --uds /tmp/acp.sock）
 RAGENTS_BASE_URL="https://api.openai.com/v1" \
 RAGENTS_API_KEY="sk-your-key" \
 RAGENTS_MODEL="gpt-4.1" \
-ragents-acp-aio serve --listen 127.0.0.1:8787
+ragents-acp-aio serve
+
+# 查看当前宿主机上所有独立运行的 ragents-acp-aio 实例与端口/UDS 端点
+ragents-acp-aio ps
 ```
 
-> 常用附加参数：`--ephemeral`（内存临时库）、`--db <path>`、`--apiserver-config <toml>`、`--daemon-config <toml>`、`--workdir <dir>`、`--no-default-extensions`。
+> 常用附加参数：`--ephemeral`（内存临时库）、`--instance-id <name>`（固定命名槽位）、`--state-dir <dir>`、`--db <path>`、`--extensions-dir <dir>`、`--apiserver-config <toml>`、`--daemon-config <toml>`、`--workdir <dir>`、`--no-default-extensions`。
 
 ### 3.2 轻量网关连接已有集群（`ragents-acp`）
 

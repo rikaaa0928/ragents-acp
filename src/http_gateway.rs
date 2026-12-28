@@ -117,3 +117,19 @@ pub async fn serve_http(
         .await?;
     Ok(addr)
 }
+
+#[cfg(unix)]
+pub async fn serve_http_uds(
+    listener: tokio::net::UnixListener,
+    bridge_config: BridgeConfig,
+    http_cfg: HttpGatewayConfig,
+    cancel: CancellationToken,
+) -> Result<()> {
+    let router = build_http_router(bridge_config, http_cfg)?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            cancel.cancelled().await;
+        })
+        .await?;
+    Ok(())
+}

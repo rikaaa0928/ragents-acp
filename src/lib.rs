@@ -1,4 +1,6 @@
 pub mod agent;
+#[cfg(feature = "embedded")]
+pub mod aio_isolation;
 pub mod auth;
 pub mod cli_common;
 pub mod commands;
@@ -14,4 +16,6 @@ pub mod translate;
 
 pub use agent::build_v1_agent;
 pub use config::{BridgeConfig, SchedulingStrategy};
+#[cfg(unix)]
+pub use http_gateway::serve_http_uds;
 pub use http_gateway::{build_http_router, serve_http, HttpGatewayConfig};
