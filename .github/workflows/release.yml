@@ -81,7 +81,7 @@ jobs:
 
   build-darwin:
     name: Build (ragents-acp-darwin-aarch64)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 35
 
     steps:
