@@ -203,7 +203,7 @@ fn handle_initialize(
                 .image(true)
                 .embedded_context(true),
         )
-        .mcp_capabilities(v1::McpCapabilities::new())
+        .mcp_capabilities(v1::McpCapabilities::new().http(true))
         .session_capabilities(session_caps)
         .auth(auth_caps);
 

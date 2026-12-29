@@ -98,6 +98,13 @@ pub async fn handle_archive_session(
         )
         .await
         .map_err(map_client_error)?;
+    if archive {
+        state
+            .mcp_bridge
+            .release_session(session_id.0.as_ref())
+            .await;
+        state.mcp_bridge.release_session(&session.metadata.id).await;
+    }
     Ok(())
 }
 
@@ -115,6 +122,11 @@ pub async fn handle_close_session(
             let _ = client.cancel_activation(&turn.activation_id).await;
         }
     }
+    state
+        .mcp_bridge
+        .release_session(req.session_id.0.as_ref())
+        .await;
+    state.mcp_bridge.release_session(&session.metadata.id).await;
     client
         .patch_session(
             &SessionId::new(&session.metadata.id),

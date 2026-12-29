@@ -41,7 +41,12 @@ IDE / HTTP / WebSocket Client
   - `AgentMessageChunk`、`AgentThoughtChunk`、工具分类（`Read`/`Edit`/`Execute`/`Fetch`/`Search`）、`ToolCallLocation` 及 `write`/`edit`（含多段 `edits[]`）内联 `Diff`；
   - 按客户端 `ClientCapabilities` 门控下发 `UsageUpdate`、`TokenUsage`、`CompactionUpdate`（并无缝切换追踪 `continued_in_session_id`）、`SubagentUpdate` 与 `Notice`；
   - 沙箱权限缺失异步桥接为 `session/request_permission`（显式 `permissions` 扩展禁用 `allow_once`）；`session/cancel` 立即解挂未决审批并取消远端激活。
-- **安全边界（外部 MCP 说明）**：`ragents` 所有工具都在 `ragents-daemon` 的 WASM / OS 内核沙箱（`bwrap` / Seatbelt）中执行，因此 `AgentCapabilities.mcp_capabilities` 全为 `false`，非空 `mcpServers` 请求会明确返回 `-32602 Invalid params`。
+- **ACP MCP 支持（标准 4 层扩展仓库 + `collection.toml` + 本地 `stdio` 桥接）**：
+  - `AgentCapabilities.mcp_capabilities` 声明 `http = true`、`sse = false`；全部实现收敛在 `ragents-acp` 内（`extensions/mcp_base` WASI WASM 扩展 + 宿主机 `McpBridgeManager`），零侵入 `ragents` 核心。
+  - **标准 Registry & Collection 分发**：本仓库通过 `.github/workflows/ext-publish.yml` 按标准 4 层静态仓库发布 `acp:mcp_base`（`https://rikaaa0928.github.io/ragents-acp/index.json`），并提供整合了 `default` 与 `acp` 两个仓库的集合文件 `https://rikaaa0928.github.io/ragents-acp/collection.toml`（源码位于 `extensions/collection.toml`）。`acp:mcp_base` 默认在集群级 `enabled = false`，仅当会话传入非空 `mcpServers` 时按会话启用。
+  - **Streamable HTTP**：会话传入 `McpServer::Http` 时自动通过 `SessionMutSpec.extensions` 启用 `acp:mcp_base` 并直接注入模型工具（支持 `application/json`、`text/event-stream` SSE、`Mcp-Session-Id` 维护与 404 自动重建会话），所有请求经 `wasi:http` 受 `http_hosts` 权限沙箱管控。
+  - **Stdio 本地桥接**：在 `ragents-acp-aio` 或连接本机 `Pinned` 节点的 `ragents-acp` 下，`McpServer::Stdio` 会由宿主机起子进程并自动转换为带 per-session Bearer Token 的 `127.0.0.1:0` 环回 Streamable HTTP 端点供 `acp:mcp_base` 调用。
+  - **安全边界**：`Floating` 远端模式拒绝 `stdio` 与环回 HTTP（`-32602`），旧式 `McpServer::Sse` 返回 `-32602`。
 
 ---
 
@@ -63,6 +68,9 @@ IDE / HTTP / WebSocket Client
 ### 2.2 从源码构建
 
 ```bash
+# 可选：单独构建仓库内置的 mcp_base WASI WASM 扩展（发布流程由 .github/workflows/ext-publish.yml 自动发布到 GitHub Release + gh-pages）
+./scripts/build-extensions.sh
+
 # 同时构建 ragents-acp 与单文件 All-in-One CLI ragents-acp-aio
 cargo build --release
 
@@ -90,7 +98,7 @@ cargo zigbuild --release --features embedded --target x86_64-unknown-linux-musl 
   - 共享只增种子池 `~/.local/share/ragents/aio/blobs/` 自动硬链接/复用已校验的核心 `.wasm` 文件（免重复联网拉取），同时各实例 GC 与 `index.json` 互相隔离；
   - `serve` 模式默认 `--listen 127.0.0.1:0` 自动分配空闲端口（也支持 `--listen <addr>` 固定或 `--uds <sock>` 纯 UDS 暴露网关），多开互不冲突，可通过 `ragents-acp-aio ps` 查看运行中实例与端点；
 - **自动工作目录白名单**：启动时自动将当前工作目录（启动目录，含软链真实路径）、`--workdir` 与 `RAGENTS_ALLOWED_WORKSPACE_DIRS` 纳入节点工作区白名单；
-- **轻量在线扩展方案**：未显式配置 `[extensions]` 时，自动注册官方在线仓库（`https://rikaaa0928.github.io/ragents/index.json`）与 8 个核心扩展（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions`）。
+- **默认在线 Collection 扩展集**：未显式配置 `[extensions]` 时，默认从 GitHub 拉取 `https://rikaaa0928.github.io/ragents-acp/collection.toml`（可通过 `RAGENTS_ACP_COLLECTION_URL` 覆盖），同步导入 `default` 与 `acp` 两个仓库并安装 8 个核心扩展（`shell`、`file_editor`、`image_viewer`、`agents_md`、`skills`、`compaction`、`session_history`、`permissions`）以及默认关闭的 `acp:mcp_base`。
 
 #### Zed `settings.json` 单二进制直接启动：
 
@@ -194,6 +202,10 @@ ragents-acp serve \
 | `--model <model_id>` | `RAGENTS_MODEL` | 集群默认模型 | 新建会话默认模型覆盖 |
 | `--queue-mode <mode>` | `RAGENTS_ACP_QUEUE_MODE` | `pending` | 提示词默认入队模式：`pending` / `realtime` |
 | `--label <K=V>` | — | 无 | 附加到新建会话的 `metadata.labels`（可重复） |
+| `--mcp-extension-id <id>` | `RAGENTS_ACP_MCP_EXTENSION_ID` | `acp:mcp_base` | 为 ACP `mcpServers` 启用的扩展 ID |
+| `--mcp-stdio-policy <policy>` | `RAGENTS_ACP_MCP_STDIO_POLICY` | `auto` | 客户端 `stdio` MCP 策略：`auto` / `bridge` / `ignore` / `reject` |
+| `--auto-allow-mcp-http` | `RAGENTS_ACP_AUTO_ALLOW_MCP_HTTP` | `false` | 预放行会话 `mcpServers` 目标主机到 `http_hosts.allow`（免首调弹窗） |
+| — | `RAGENTS_ACP_COLLECTION_URL` | `https://rikaaa0928.github.io/ragents-acp/collection.toml` | `ragents-acp-aio` 默认拉取的扩展 Collection URL（含 `default` + `acp`） |
 
 ### `serve` 专属参数
 

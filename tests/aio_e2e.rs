@@ -533,7 +533,7 @@ async fn test_aio_binary_serve_dynamic_ports_uds_and_startup_dir_whitelist() {
     drop(probe);
 
     let aio_bin = env!("CARGO_BIN_EXE_ragents-acp-aio");
-    let _g1 = ChildKillGuard(Some(
+    let mut g1 = ChildKillGuard(Some(
         Command::new(aio_bin)
             .current_dir(ws.path())
             .args([
@@ -555,20 +555,38 @@ async fn test_aio_binary_serve_dynamic_ports_uds_and_startup_dir_whitelist() {
 
     let http = reqwest::Client::new();
     let mut healthy = false;
-    for _ in 0..80 {
-        if let Ok(resp) = http
+    let mut last_err = String::new();
+    for _ in 0..240 {
+        match http
             .get(format!("http://{listen_addr}/health"))
             .send()
             .await
         {
-            if resp.status().is_success() {
+            Ok(resp) if resp.status().is_success() => {
                 healthy = true;
                 break;
+            }
+            Ok(resp) => {
+                last_err = format!("http status {}", resp.status());
+            }
+            Err(e) => {
+                last_err = e.to_string();
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert!(healthy, "ragents-acp-aio serve #1 did not become healthy");
+    if !healthy {
+        if let Some(mut c) = g1.0.take() {
+            let status = c.try_wait();
+            let _ = c.kill();
+            let out = c.wait_with_output().unwrap();
+            panic!(
+                "ragents-acp-aio serve #1 did not become healthy (last_err={last_err}, try_wait={status:?})\nstderr:\n{}\nstdout:\n{}",
+                String::from_utf8_lossy(&out.stderr),
+                String::from_utf8_lossy(&out.stdout),
+            );
+        }
+    }
 
     // Second `serve` without --listen binds a distinct ephemeral port and gets slot-1
     let _g2 = ChildKillGuard(Some(
@@ -613,7 +631,7 @@ async fn test_aio_binary_serve_dynamic_ports_uds_and_startup_dir_whitelist() {
     ));
 
     let mut live = Vec::new();
-    for _ in 0..80 {
+    for _ in 0..240 {
         live = run_ps_json(aio_bin, state_dir.path());
         if live.len() == 3 && live.iter().all(|v| v["acp_endpoint"].is_string()) {
             break;

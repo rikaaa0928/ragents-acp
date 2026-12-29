@@ -1,3 +1,6 @@
+#[allow(dead_code)]
+pub mod mcp_mock;
+
 use async_trait::async_trait;
 use openresponses_rust::{CreateResponseBody, Item, MessageContent, ResponseResource, Usage};
 use ragents_apiserver::{

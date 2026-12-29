@@ -1,5 +1,6 @@
 use crate::config::{parse_kv_pair, parse_queue_kind, parse_toleration};
-use crate::{BridgeConfig, HttpGatewayConfig, SchedulingStrategy};
+use crate::mcp_session::DEFAULT_MCP_EXTENSION_ID;
+use crate::{BridgeConfig, HttpGatewayConfig, McpStdioPolicy, SchedulingStrategy};
 use anyhow::Result;
 use clap::Args;
 use std::collections::BTreeMap;
@@ -33,6 +34,19 @@ pub struct AcpSessionOptions {
     /// Additional session metadata labels (key=value, repeatable)
     #[arg(long = "label")]
     pub labels: Vec<String>,
+    /// Canonical extension ID providing ACP Streamable HTTP MCP support
+    #[arg(
+        long,
+        env = "RAGENTS_ACP_MCP_EXTENSION_ID",
+        default_value = DEFAULT_MCP_EXTENSION_ID
+    )]
+    pub mcp_extension_id: String,
+    /// Policy for client-supplied stdio mcpServers: auto, bridge, ignore, or reject
+    #[arg(long, env = "RAGENTS_ACP_MCP_STDIO_POLICY", default_value = "auto")]
+    pub mcp_stdio_policy: McpStdioPolicy,
+    /// Pre-allow http_hosts for user-supplied ACP mcpServers instead of asking on first call
+    #[arg(long, env = "RAGENTS_ACP_AUTO_ALLOW_MCP_HTTP", default_value_t = false)]
+    pub auto_allow_mcp_http: bool,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -94,6 +108,9 @@ pub fn build_bridge_config(
         default_model: opts.model.clone(),
         default_queue_mode: parse_queue_kind(&opts.queue_mode)?,
         default_labels,
+        mcp_extension_id: opts.mcp_extension_id.clone(),
+        mcp_stdio_policy: opts.mcp_stdio_policy,
+        auto_allow_mcp_http: opts.auto_allow_mcp_http,
         ..BridgeConfig::default()
     })
 }

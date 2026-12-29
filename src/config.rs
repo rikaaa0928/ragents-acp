@@ -1,3 +1,4 @@
+use crate::mcp_session::{McpStdioPolicy, DEFAULT_MCP_EXTENSION_ID};
 use anyhow::{bail, Result};
 use ragents_protocol::{QueueKind, TaintEffect, Toleration, TolerationOperator};
 use std::collections::BTreeMap;
@@ -53,6 +54,9 @@ pub struct BridgeConfig {
     pub agent_name: String,
     pub agent_title: String,
     pub agent_version: String,
+    pub mcp_extension_id: String,
+    pub mcp_stdio_policy: McpStdioPolicy,
+    pub auto_allow_mcp_http: bool,
 }
 
 impl Default for BridgeConfig {
@@ -71,6 +75,9 @@ impl Default for BridgeConfig {
             agent_name: "ragents-acp".to_string(),
             agent_title: "ragents ACP Agent".to_string(),
             agent_version: env!("CARGO_PKG_VERSION").to_string(),
+            mcp_extension_id: DEFAULT_MCP_EXTENSION_ID.to_string(),
+            mcp_stdio_policy: McpStdioPolicy::Auto,
+            auto_allow_mcp_http: false,
         }
     }
 }

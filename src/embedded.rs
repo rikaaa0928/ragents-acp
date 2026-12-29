@@ -16,8 +16,7 @@ use ragents_daemon::{
     DaemonConfig,
 };
 use ragents_protocol::{
-    normalize_and_resolve_workspace_path, CanonicalExtensionId, ExtensionRepoEntry, NodeId,
-    NodePhase,
+    normalize_and_resolve_workspace_path, CanonicalExtensionId, NodeId, NodePhase,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,7 +24,8 @@ use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-pub const DEFAULT_ONLINE_REGISTRY_INDEX: &str = "https://rikaaa0928.github.io/ragents/index.json";
+pub const DEFAULT_ONLINE_COLLECTION_URL: &str =
+    "https://rikaaa0928.github.io/ragents-acp/collection.toml";
 
 #[derive(Debug, Clone)]
 pub struct EmbeddedStackConfig {
@@ -96,42 +96,46 @@ impl Drop for EmbeddedStackHandle {
 }
 
 pub fn default_online_extensions_config() -> ApiserverExtensionsConfig {
-    let ext = |id: &str, config: Option<serde_json::Value>| ApiserverInstallExtensionConfig {
-        id: CanonicalExtensionId::parse(id).expect("valid core extension id"),
-        version: Some("latest".to_string()),
-        wasm_url: None,
-        mirrors: Vec::new(),
-        sha256: None,
-        wit_version: None,
-        enabled: Some(true),
-        config,
-        allowed_dirs: None,
-        filter_env: None,
+    let ext = |id: &str, enabled: Option<bool>, config: Option<serde_json::Value>| {
+        ApiserverInstallExtensionConfig {
+            id: CanonicalExtensionId::parse(id).expect("valid extension id"),
+            version: Some("latest".to_string()),
+            wasm_url: None,
+            mirrors: Vec::new(),
+            sha256: None,
+            wit_version: None,
+            enabled,
+            config,
+            allowed_dirs: None,
+            filter_env: None,
+        }
     };
 
+    let collection_url = std::env::var("RAGENTS_ACP_COLLECTION_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_ONLINE_COLLECTION_URL.to_string());
+
     ApiserverExtensionsConfig {
-        repo_collections: Vec::new(),
-        repositories: vec![ExtensionRepoEntry {
-            name: "default".to_string(),
-            index_url: DEFAULT_ONLINE_REGISTRY_INDEX.to_string(),
-            enabled: true,
-            allow: Vec::new(),
-            deny: Vec::new(),
-        }],
+        repo_collections: vec![collection_url],
+        repositories: Vec::new(),
         install: vec![
             ext(
                 "shell",
+                Some(true),
                 Some(serde_json::json!({
                     "default_timeout_seconds": 600,
                     "max_output_lines": 2000,
                     "max_output_bytes": 51200
                 })),
             ),
-            ext("file_editor", None),
-            ext("image_viewer", None),
-            ext("agents_md", None),
+            ext("file_editor", Some(true), None),
+            ext("image_viewer", Some(true), None),
+            ext("agents_md", Some(true), None),
             ext(
                 "skills",
+                Some(true),
                 Some(serde_json::json!({
                     "include_workspace": true,
                     "include_global": false
@@ -139,14 +143,20 @@ pub fn default_online_extensions_config() -> ApiserverExtensionsConfig {
             ),
             ext(
                 "compaction",
+                Some(true),
                 Some(serde_json::json!({
                     "enabled": true,
                     "trigger_tokens": 510000,
                     "keep_recent_tokens": 64000
                 })),
             ),
-            ext("session_history", None),
-            ext("permissions", None),
+            ext("session_history", Some(true), None),
+            ext("permissions", Some(true), None),
+            ext(
+                crate::mcp_session::DEFAULT_MCP_EXTENSION_ID,
+                Some(false),
+                None,
+            ),
         ],
         interceptors: Vec::new(),
     }
@@ -318,6 +328,8 @@ pub async fn start_embedded_stack(cfg: EmbeddedStackConfig) -> Result<EmbeddedSt
         );
         serve_uds(uds_listener, state, cancel.clone()).await?;
         let local_server_url = format!("unix://{}", layout.api_socket_path.display());
+        let client =
+            RagentsClient::new(&local_server_url).with_auth_token(Some(effective_token.clone()));
 
         let d_cfg = load_daemon_config(&cfg, &layout, &local_server_url, &effective_token)?;
         let registered_node_id = d_cfg.node_id.clone();
@@ -331,8 +343,6 @@ pub async fn start_embedded_stack(cfg: EmbeddedStackConfig) -> Result<EmbeddedSt
         let daemon = AgentDaemon::new(d_cfg).with_executor(executor);
         daemon.start(cancel.clone()).await?;
 
-        let client =
-            RagentsClient::new(&local_server_url).with_auth_token(Some(effective_token.clone()));
         wait_for_node_ready(&client, &registered_node_id, &cancel).await?;
         backfill_shared_blobs(
             &layout.extensions_dir.join("blobs"),

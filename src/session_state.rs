@@ -3,6 +3,7 @@ use crate::config::{
     BridgeConfig, ANNOTATION_CWD, ANNOTATION_QUEUE_MODE, ANNOTATION_ROOT_SESSION_ID,
     CFG_DENY_ON_ASK, CFG_MODEL, CFG_QUEUE_MODE, CFG_REASONING_EFFORT, MODE_CODE,
 };
+use crate::mcp_bridge::McpBridgeManager;
 use agent_client_protocol::v1::schema as v1;
 use agent_client_protocol::Error;
 use openresponses_rust::ReasoningEffort;
@@ -44,6 +45,7 @@ pub struct SessionSlot {
 pub struct ConnectionState {
     pub config: BridgeConfig,
     pub auth: AuthManager,
+    pub mcp_bridge: Arc<McpBridgeManager>,
     client_caps: Arc<RwLock<Option<v1::ClientCapabilities>>>,
     client_info: Arc<RwLock<Option<v1::Implementation>>>,
     sessions: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<SessionSlot>>>>>,
@@ -55,6 +57,7 @@ impl ConnectionState {
         Self {
             config,
             auth,
+            mcp_bridge: Arc::new(McpBridgeManager::new()),
             client_caps: Arc::new(RwLock::new(None)),
             client_info: Arc::new(RwLock::new(None)),
             sessions: Arc::new(Mutex::new(HashMap::new())),

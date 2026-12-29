@@ -17,7 +17,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
+      - name: Build & test mcp_base WASM extension
+        run: |
+          ./scripts/build-extensions.sh
+          cargo fmt --manifest-path extensions/mcp_base/Cargo.toml -- --check
+          cargo test --manifest-path extensions/mcp_base/Cargo.toml
+          cargo clippy --manifest-path extensions/mcp_base/Cargo.toml --target wasm32-wasip2 -- -D warnings
       - name: Fetch file_editor & compaction WASM fixtures for E2E tests
         run: |
           mkdir -p "${{ runner.temp }}/wasm"

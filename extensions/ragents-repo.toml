@@ -1,0 +1,6 @@
+schema_version = 1
+
+[repo]
+name = "acp"
+description = "Official ACP bridge extensions for ragents-acp"
+homepage = "https://github.com/rikaaa0928/ragents-acp"

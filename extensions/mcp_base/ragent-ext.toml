@@ -1,0 +1,11 @@
+[package]
+name = "mcp_base"
+version = "0.1.0"
+kind = "session_wasm"
+wit_version = "^1.0.0"
+description = "Direct-injection MCP client over Streamable HTTP for ACP sessions"
+wasm_file = "target/wasm32-wasip2/release/ragent_mcp_base_extension.wasm"
+
+[defaults]
+enabled = false
+config = { servers = [], tool_name_style = "prefixed", fail_on_server_error = false, max_result_chars = 65536 }
