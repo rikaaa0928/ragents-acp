@@ -1,0 +1,17 @@
+{
+  "extensions": {
+    "mcp_base": {
+      "description": "Direct-injection MCP client over Streamable HTTP for ACP sessions",
+      "kind": "session_wasm",
+      "latest": "0.1.0",
+      "package_path": "packages/mcp_base.json"
+    }
+  },
+  "repo": {
+    "description": "Official ACP bridge extensions for ragents-acp",
+    "homepage": "https://github.com/rikaaa0928/ragents-acp",
+    "name": "acp",
+    "updated_at": "2026-12-29T11:57:37Z"
+  },
+  "schema_version": 1
+}
