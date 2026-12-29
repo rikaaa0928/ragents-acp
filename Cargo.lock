@@ -2428,7 +2428,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "ragents-acp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "agent-client-protocol",
  "agent-client-protocol-http",
@@ -2460,7 +2460,7 @@ dependencies = [
 [[package]]
 name = "ragents-apiserver"
 version = "0.1.0"
-source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#5bb579cb78e4222534eaeb408f7db4f2a061537e"
+source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#f6b2605d29c705026e9c3f33e027a372b7987d7f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2486,7 +2486,7 @@ dependencies = [
 [[package]]
 name = "ragents-client"
 version = "0.1.0"
-source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#5bb579cb78e4222534eaeb408f7db4f2a061537e"
+source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#f6b2605d29c705026e9c3f33e027a372b7987d7f"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2511,7 +2511,7 @@ dependencies = [
 [[package]]
 name = "ragents-core"
 version = "0.1.0"
-source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#5bb579cb78e4222534eaeb408f7db4f2a061537e"
+source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#f6b2605d29c705026e9c3f33e027a372b7987d7f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2540,7 +2540,7 @@ dependencies = [
 [[package]]
 name = "ragents-daemon"
 version = "0.1.0"
-source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#5bb579cb78e4222534eaeb408f7db4f2a061537e"
+source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#f6b2605d29c705026e9c3f33e027a372b7987d7f"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2567,7 +2567,7 @@ dependencies = [
 [[package]]
 name = "ragents-protocol"
 version = "0.1.0"
-source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#5bb579cb78e4222534eaeb408f7db4f2a061537e"
+source = "git+https://github.com/rikaaa0928/ragents.git?branch=main#f6b2605d29c705026e9c3f33e027a372b7987d7f"
 dependencies = [
  "chrono",
  "openresponses-rust",

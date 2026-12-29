@@ -40,7 +40,7 @@
 ## 3. 实时事件、工具 Diff 与权限审批映射
 
 - **模型增量与推理**：`ModelTextDelta` → `AgentMessageChunk`；`ModelReasoningDelta` → `AgentThoughtChunk`。
-- **工具调用与内联 Diff**：`ToolCallStarted` → `ToolCall(InProgress)`；`TurnCompleted` 补全参数、`ToolKind`（`Read`/`Edit`/`Execute`/`Fetch`/`Search` 等）、`ToolCallLocation` 及 `write`/`edit`（含 `file_editor` 多项 `edits[]`）的 `ToolCallContent::Diff`；`ToolCallFinished` → `ToolCallUpdate(Completed/Failed)`。
+- **工具调用与内联 Diff**：`TurnCompleted` 携带 `FunctionCall` 时首创 `ToolCall(InProgress)`（含完整标题、`ToolKind`、`ToolCallLocation`、`raw_input` 及 `write`/`edit` 内联 `ToolCallContent::Diff`），并按 `call_id` 去重保证 `ToolCall` 恒先于后续 `ToolCallUpdate`；若流中先收到 `ToolCallStarted` 则先发 `ToolCall(InProgress)`、再由 `TurnCompleted` 发送 `ToolCallUpdate` 补全参数与 Diff；`ToolCallFinished` → `ToolCallUpdate(Completed/Failed)`。
 - **用量与可选能力门控**：`TurnCompleted.usage` 始终上报 `UsageUpdate`（保证 `totalTokens == inputTokens + outputTokens`），并在客户端通告对应 `ClientCapabilities` 时分别推送 `TokenUsage`、`CompactionUpdate`、`SubagentUpdate`（`SessionSpawned`）与 `Notice`（后台进程启停、`RealtimeMessagesDrained`、`ActivationRescheduled`）。
 - **交互权限审批**：`PermissionRequested` 异步发起 `session/request_permission`；当 `extension_id == "permissions"` 时遵循安全守则**不提供 `allow_once`**，仅提供 `allow_activation` / `allow_session` / `allow_workspace` / `deny`；取消时自动回写 `Deny` 防止 Daemon 死等。
 

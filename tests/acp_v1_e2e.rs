@@ -247,6 +247,25 @@ async fn test_acp_v1_full_lifecycle_streaming_tools_permissions_and_ext() {
                     v1::SessionUpdate::ToolCallUpdate(ref tcu)
                         if tcu.fields.status == Some(v1::ToolCallStatus::Completed)
                 )));
+                // Every non-permission ToolCallUpdate must be preceded by a ToolCall with the same call_id.
+                let mut seen_tool_calls = std::collections::HashSet::new();
+                for u in upds.iter() {
+                    match &u.update {
+                        v1::SessionUpdate::ToolCall(tc) => {
+                            seen_tool_calls.insert(tc.tool_call_id.clone());
+                        }
+                        v1::SessionUpdate::ToolCallUpdate(tcu)
+                            if !tcu.tool_call_id.0.as_ref().starts_with("perm_") =>
+                        {
+                            assert!(
+                                seen_tool_calls.contains(&tcu.tool_call_id),
+                                "ToolCallUpdate {:?} emitted before ToolCall",
+                                tcu.tool_call_id
+                            );
+                        }
+                        _ => {}
+                    }
+                }
                 assert!(upds
                     .iter()
                     .any(|u| matches!(u.update, v1::SessionUpdate::UsageUpdate(_))));

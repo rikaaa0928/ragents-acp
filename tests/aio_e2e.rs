@@ -280,14 +280,23 @@ enabled = true
         Some("end_turn")
     );
 
-    let saw_read_tool = updates.iter().any(|u| {
+    let read_tc_idx = updates.iter().position(|u| {
         u["method"] == "session/update"
             && u["params"]["update"]["sessionUpdate"] == "tool_call"
-            && u["params"]["update"]["title"] == "read"
+            && u["params"]["update"]["toolCallId"] == "call_aio_read"
+            && u["params"]["update"]["name"] == "read"
+            && u["params"]["update"]["title"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("read:"))
+    });
+    let read_upd_idx = updates.iter().position(|u| {
+        u["method"] == "session/update"
+            && u["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            && u["params"]["update"]["toolCallId"] == "call_aio_read"
     });
     assert!(
-        saw_read_tool,
-        "expected read tool_call in updates: {updates:?}"
+        matches!((read_tc_idx, read_upd_idx), (Some(tc), Some(upd)) if tc < upd),
+        "expected read tool_call strictly before tool_call_update in updates: {updates:?}"
     );
 
     let combined_text: String = updates

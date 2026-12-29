@@ -13,7 +13,7 @@ use ragents_protocol::{
     ActivationId, ContentFetchMode, PermissionDecision, PermissionRequest, SessionEvent,
     SessionEventEnvelope, SessionId,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -59,6 +59,7 @@ pub async fn pump_activation_events(
     let mut after_rv = target.after_rv;
     let cancel_token = target.cancel_token;
     let mut tool_cache: HashMap<String, (String, Option<serde_json::Value>)> = HashMap::new();
+    let mut announced_tool_calls: HashSet<String> = HashSet::new();
     let mut active_model: Option<String> = client
         .get_session(&current_session_id)
         .await
@@ -117,15 +118,19 @@ pub async fn pump_activation_events(
                     }
                 }
                 SessionEvent::ToolCallStarted { call_id, name } => {
-                    tool_cache.insert(call_id.clone(), (name.clone(), None));
-                    let tc = v1::ToolCall::new(call_id, name.clone())
-                        .name(name.clone())
-                        .kind(tool_kind_for_name(&name))
-                        .status(v1::ToolCallStatus::InProgress);
-                    cx.send_notification(v1::SessionNotification::new(
-                        acp_session_id.clone(),
-                        v1::SessionUpdate::ToolCall(tc),
-                    ))?;
+                    tool_cache
+                        .entry(call_id.clone())
+                        .or_insert_with(|| (name.clone(), None));
+                    if announced_tool_calls.insert(call_id.clone()) {
+                        let tc = v1::ToolCall::new(call_id, name.clone())
+                            .name(name.clone())
+                            .kind(tool_kind_for_name(&name))
+                            .status(v1::ToolCallStatus::InProgress);
+                        cx.send_notification(v1::SessionNotification::new(
+                            acp_session_id.clone(),
+                            v1::SessionUpdate::ToolCall(tc),
+                        ))?;
+                    }
                 }
                 SessionEvent::TurnCompleted { items, usage, .. } => {
                     for item in &items {
@@ -140,25 +145,43 @@ pub async fn pump_activation_events(
                             let title = tool_title(name, parsed.as_ref());
                             let locs = extract_tool_locations(parsed.as_ref());
                             let diffs = extract_tool_diff_contents(name, parsed.as_ref());
-                            let mut fields = v1::ToolCallUpdateFields::new()
-                                .title(title)
-                                .name(name.clone())
-                                .kind(tool_kind_for_name(name))
-                                .locations(locs);
-                            if let Some(ref val) = parsed {
-                                fields = fields.raw_input(val.clone());
+                            tool_cache.insert(call_id.clone(), (name.clone(), parsed.clone()));
+                            if announced_tool_calls.insert(call_id.clone()) {
+                                let mut tc = v1::ToolCall::new(call_id.clone(), title)
+                                    .name(name.clone())
+                                    .kind(tool_kind_for_name(name))
+                                    .status(v1::ToolCallStatus::InProgress)
+                                    .locations(locs);
+                                if let Some(ref val) = parsed {
+                                    tc = tc.raw_input(val.clone());
+                                }
+                                if !diffs.is_empty() {
+                                    tc = tc.content(diffs);
+                                }
+                                cx.send_notification(v1::SessionNotification::new(
+                                    acp_session_id.clone(),
+                                    v1::SessionUpdate::ToolCall(tc),
+                                ))?;
+                            } else {
+                                let mut fields = v1::ToolCallUpdateFields::new()
+                                    .title(title)
+                                    .name(name.clone())
+                                    .kind(tool_kind_for_name(name))
+                                    .locations(locs);
+                                if let Some(ref val) = parsed {
+                                    fields = fields.raw_input(val.clone());
+                                }
+                                if !diffs.is_empty() {
+                                    fields = fields.content(diffs);
+                                }
+                                cx.send_notification(v1::SessionNotification::new(
+                                    acp_session_id.clone(),
+                                    v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
+                                        call_id.clone(),
+                                        fields,
+                                    )),
+                                ))?;
                             }
-                            if !diffs.is_empty() {
-                                fields = fields.content(diffs);
-                            }
-                            tool_cache.insert(call_id.clone(), (name.clone(), parsed));
-                            cx.send_notification(v1::SessionNotification::new(
-                                acp_session_id.clone(),
-                                v1::SessionUpdate::ToolCallUpdate(v1::ToolCallUpdate::new(
-                                    call_id.clone(),
-                                    fields,
-                                )),
-                            ))?;
                         }
                     }
                     if let Some(ref u) = usage {
